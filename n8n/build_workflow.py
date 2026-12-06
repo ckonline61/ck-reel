@@ -52,7 +52,7 @@ let text = html
   .replace(/\s+/g, ' ').trim();
 if (text.length < 200) throw new Error('Official page से पढ़ने लायक text नहीं मिला (' + text.length + ' अक्षर). कोई दूसरा official URL दें.');
 text = text.slice(0, 15000);
-const host = (() => { try { return new URL(c.source_url).hostname; } catch (e) { return ''; } })();
+const host = ((String(c.source_url).match(/^https?:\/\/([^\/:?#]+)/i) || [])[1] || '').toLowerCase();
 const official = c.official_domains.some(d => host.endsWith(d));
 
 const system = `तुम CK Online सेंटर, मैनपुर (छत्तीसगढ़) के लिए 30-60 सेकंड की हिंदी educational comic reel की script लिखते हो।
@@ -78,7 +78,7 @@ ${text}`;
 
 return [{ json: {
   source_text: text, source_host: host, source_official: official,
-  request: { model: c.claude_model, max_tokens: 3000, temperature: 0.4, system, messages: [{ role: 'user', content: user }] },
+  request: { model: c.claude_model, max_tokens: 3000, system, messages: [{ role: 'user', content: user }] },
 }}];
 """
 
