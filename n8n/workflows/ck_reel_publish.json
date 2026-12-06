@@ -182,9 +182,11 @@
         "method": "POST",
         "url": "={{ $('Publish config').first().json.graph }}/{{ $('Pick page').first().json.ig_id }}/media",
         "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ media_type: 'REELS', upload_type: 'resumable', share_to_feed: true, caption: $('Publish config').first().json.caption, access_token: $('Pick page').first().json.page_token }) }}"
+        "jsonBody": "={{ JSON.stringify({ media_type: 'REELS', upload_type: 'resumable', share_to_feed: true, caption: $('Publish config').first().json.caption }) }}"
       },
       "name": "IG: container",
       "type": "n8n-nodes-base.httpRequest",
@@ -192,7 +194,13 @@
       "position": [
         1760,
         200
-      ]
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Meta (CK Online)"
+        }
+      }
     },
     {
       "parameters": {
@@ -208,15 +216,43 @@
     },
     {
       "parameters": {
-        "jsCode": "// send the whole file in one request (rupload needs the full body + offset/file_size headers)\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'reel');\nconst url = $json.uri || $json.upload_url;\nif (!url) throw new Error('Meta ने upload URL नहीं दिया: ' + JSON.stringify($json).slice(0, 300));\nconst tok = $('Pick page').first().json.page_token;\nlet res;\ntry {\n  res = await this.helpers.httpRequest({ method: 'POST', url, body: buf, json: false, timeout: 300000,\n    headers: { Authorization: 'OAuth ' + tok, offset: '0', file_size: String(buf.length), 'Content-Type': 'application/octet-stream' } });\n} catch (e) {\n  const body = (e.response && (e.response.body || e.response.data)) || e.description || '';\n  throw new Error('Video upload failed: ' + e.message + ' ' + String(typeof body === 'string' ? body : JSON.stringify(body)).slice(0, 500));\n}\nif (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { res = { raw: res }; } }\nreturn [{ json: { ...res, bytes: buf.length } }];"
+        "method": "POST",
+        "url": "={{ $json.uri }}",
+        "options": {
+          "timeout": 300000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "offset",
+              "value": "0"
+            },
+            {
+              "name": "file_size",
+              "value": "={{ $json.file_size }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "reel"
       },
       "name": "IG: upload",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         2200,
         200
-      ]
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Meta (CK Online)"
+        }
+      }
     },
     {
       "parameters": {
@@ -236,8 +272,10 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "={{ $('Publish config').first().json.graph }}/{{ $('IG: container').first().json.id }}?fields=status_code,status&access_token={{ $('Pick page').first().json.page_token }}",
-        "options": {}
+        "url": "={{ $('Publish config').first().json.graph }}/{{ $('IG: container').first().json.id }}?fields=status_code,status",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
       },
       "name": "IG: status",
       "type": "n8n-nodes-base.httpRequest",
@@ -245,7 +283,13 @@
       "position": [
         2640,
         200
-      ]
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Meta (CK Online)"
+        }
+      }
     },
     {
       "parameters": {
@@ -295,9 +339,11 @@
         "method": "POST",
         "url": "={{ $('Publish config').first().json.graph }}/{{ $('Pick page').first().json.ig_id }}/media_publish",
         "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ creation_id: $('IG: container').first().json.id, access_token: $('Pick page').first().json.page_token }) }}"
+        "jsonBody": "={{ JSON.stringify({ creation_id: $('IG: container').first().json.id }) }}"
       },
       "name": "IG: publish",
       "type": "n8n-nodes-base.httpRequest",
@@ -308,13 +354,21 @@
       ],
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Meta (CK Online)"
+        }
+      }
     },
     {
       "parameters": {
         "method": "GET",
-        "url": "={{ $('Publish config').first().json.graph }}/{{ $json.id }}?fields=permalink&access_token={{ $('Pick page').first().json.page_token }}",
-        "options": {}
+        "url": "={{ $('Publish config').first().json.graph }}/{{ $json.id }}?fields=permalink",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
       },
       "name": "IG: permalink",
       "type": "n8n-nodes-base.httpRequest",
@@ -323,7 +377,13 @@
         3520,
         100
       ],
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Meta (CK Online)"
+        }
+      }
     },
     {
       "parameters": {

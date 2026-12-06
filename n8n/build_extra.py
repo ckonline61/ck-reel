@@ -145,22 +145,26 @@ nodes = [
     code("Reel size", [1430, 420], REEL_SIZE),
     if_node("Instagram on?", [1540, 300], "={{ $('Publish config').first().json.publish_instagram }}", "equals", "true"),
     # --- Instagram: container -> upload -> wait FINISHED -> publish
+    # Instagram steps all use the system-user token (Meta credential, "OAuth <token>")
     http("IG: container", [1760, 200], "POST", G + "/{{ $('Pick page').first().json.ig_id }}/media",
+         auth="header", cred=META,
          body="={{ JSON.stringify({ media_type: 'REELS', upload_type: 'resumable', share_to_feed: true, "
-              "caption: $('Publish config').first().json.caption, access_token: " + PT + " }) }}"),
+              "caption: $('Publish config').first().json.caption }) }}"),
     code("IG: attach video", [1980, 200], ATTACH),
-    code("IG: upload", [2200, 200], UPLOAD),
+    # Instagram rupload wants the user/system-user token (the Meta credential), not the Page token
+    http("IG: upload", [2200, 200], "POST", "={{ $json.uri }}", binary_field="reel", auth="header", cred=META,
+         headers={"offset": "0", "file_size": "={{ $json.file_size }}"}, options={"timeout": 300000}),
     node("IG: wait 15s", "n8n-nodes-base.wait", 1.1, [2420, 200], {"resume": "timeInterval", "amount": 15, "unit": "seconds"},
          webhookId="ck-reel-ig-wait"),
     http("IG: status", [2640, 200], "GET",
-         G + "/{{ $('IG: container').first().json.id }}?fields=status_code,status&access_token={{ " + PT + " }}"),
+         G + "/{{ $('IG: container').first().json.id }}?fields=status_code,status", auth="header", cred=META),
     code("IG: ready?", [2860, 200], IG_STATUS),
     if_node("IG: finished?", [3080, 200], "={{ $json.ready }}", "equals", "yes"),
     http("IG: publish", [3300, 100], "POST", G + "/{{ $('Pick page').first().json.ig_id }}/media_publish",
-         body="={{ JSON.stringify({ creation_id: $('IG: container').first().json.id, access_token: " + PT + " }) }}",
+         auth="header", cred=META, body="={{ JSON.stringify({ creation_id: $('IG: container').first().json.id }) }}",
          retryOnFail=True, maxTries=3, waitBetweenTries=5000),
     http("IG: permalink", [3520, 100], "GET",
-         G + "/{{ $json.id }}?fields=permalink&access_token={{ " + PT + " }}", onError="continueRegularOutput"),
+         G + "/{{ $json.id }}?fields=permalink", auth="header", cred=META, onError="continueRegularOutput"),
     # --- Facebook Page Reel: start -> upload -> finish
     if_node("Facebook on?", [3740, 300], "={{ $('Publish config').first().json.publish_facebook }}", "equals", "true"),
     http("FB: start", [3960, 200], "POST", G + "/{{ $('Pick page').first().json.page_id }}/video_reels",
