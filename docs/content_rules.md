@@ -5,11 +5,13 @@ goes for approval. A draft that breaks a rule is sent back for regeneration and 
 
 1. **No talk about money.** No fees, charges, prices, costs, "free", "मुफ्त", "खर्च", "पैसे",
    "फीस", "शुल्क", "रुपये", "₹", "चार्ज", "कीमत", "लागत", "सस्ता", "महंगा". This covers government fees too.
-   (Owner's instruction, 6 Dec 2026.)
-2. **Only verified facts.** Every claim about a scheme, eligibility, documents, deadlines or process
-   must come from an official government source. The source URL and check date are saved with the draft.
-   If a claim can't be verified, it is left out or flagged for human review.
-3. **No invented requirements.** If the source doesn't say it, the reel doesn't say it.
+   Exception: allowed when the owner's own facts in the form mention money. (Owner's instruction, 6 Dec 2026.)
+2. **Owner's facts are final.** Whatever the owner writes in the form field "पक्की जानकारी (मेरी तरफ़ से)"
+   is treated as confirmed and always used; the system never refuses or drops it.
+   (Owner's instruction, 6 Dec 2026 — replaces the earlier "official source only" rule.)
+3. **Other facts from the web.** Claude uses web search across several sources (government sites first,
+   then reputable news/known sites). Every claim names its source URL; claims without a source or where
+   sources disagree are shown in the approval message, but they do not block the draft.
 4. **Official channels only.** When pointing to an application site, use the official .gov.in / .nic.in address.
 5. **Language.** Simple spoken Hindi in Devanagari. English only for proper nouns and web addresses.
 6. **Length.** 30–60 seconds of narration: hook (1 line) → 3–5 short fact scenes → closing.
