@@ -212,6 +212,76 @@ conn = {}
 chain(conn, ["Reel link", "Check key", "Get reel", "Send video"])
 save("CK Reel – Reel link (for Meta)", nodes, conn, "ck_reel_file.json", ERR_WF)
 
+# ------------------------------------------------------------------ Telegram bot: "reel ..." / "script ..."
+TPARSE_MSG = r"""
+const m = $json.message || {};
+const chat = String((m.chat || {}).id || '');
+const text = String(m.text || '').trim();
+const HELP = [
+  'नई reel बनवाने के दो तरीके:',
+  '',
+  '1️⃣ सिर्फ़ topic (Claude script लिखेगा):',
+  'reel PAN कार्ड correction',
+  'हमारे सेंटर पर PAN कार्ड correction होता है   ← (optional) नीचे की lines = पक्की जानकारी',
+  '',
+  '2️⃣ पूरी script (उसी के शब्दों से reel):',
+  'script',
+  'क्या आपका PAN कार्ड खो गया है? ...पूरी script...',
+  '',
+  'Script 60-70 सेकंड (लगभग 150-180 शब्द) से छोटी रखें।',
+].join('\n');
+if (chat !== '__CHAT__') return [{ json: { action: 'ignore', chat } }];
+const lines = text.split(/\r?\n/);
+const first = lines[0].trim();
+const word = (first.split(/\s+/)[0] || '').toLowerCase().replace(/[:：]$/, '');
+const restFirst = first.slice(first.split(/\s+/)[0].length).replace(/^[\s:：-]+/, '').trim();
+const rest = lines.slice(1).join('\n').trim();
+if (['reel', 'रील', '/reel'].includes(word)) {
+  const topic = restFirst || lines[1] || '';
+  const facts = restFirst ? rest : lines.slice(2).join('\n').trim();
+  if (!topic) return [{ json: { action: 'reply', chat, text: 'Topic लिखना रह गया।\n\n' + HELP } }];
+  return [{ json: { action: 'make', chat, topic: topic.slice(0, 200), owner_facts: facts.slice(0, 2000), owner_script: '', mode: 'topic' } }];
+}
+if (['script', 'स्क्रिप्ट', '/script'].includes(word)) {
+  const script = [restFirst, rest].filter(Boolean).join('\n').trim();
+  if (script.length < 40) return [{ json: { action: 'reply', chat, text: 'Script बहुत छोटी है या खाली है।\n\n' + HELP } }];
+  if (script.length > 1500) return [{ json: { action: 'reply', chat, text: 'Script बहुत लंबी है (' + script.length + ' अक्षर)। Reel 90 सेकंड से छोटी रहती है, इसलिए लगभग 1000 अक्षर तक रखें।' } }];
+  return [{ json: { action: 'make', chat, topic: '', owner_facts: '', owner_script: script, mode: 'script' } }];
+}
+return [{ json: { action: 'reply', chat, text: HELP } }];
+""".replace("__CHAT__", CHAT_ID)
+
+nodes = [
+    node("Telegram message", "n8n-nodes-base.telegramTrigger", 1.2, [0, 300],
+         {"updates": ["message"], "additionalFields": {}}, credentials=TG,
+         webhookId="7c2d9e41-3b6a-4f58-a0d1-9e8b5c4f2a17"),
+    code("Read message", [220, 300], TPARSE_MSG),
+    node("What to do?", "n8n-nodes-base.switch", 3.2, [440, 300], {
+        "rules": {"values": [
+            {"conditions": {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "loose"},
+                            "conditions": [{"leftValue": "={{ $json.action }}", "rightValue": "make",
+                                            "operator": {"type": "string", "operation": "equals"}}],
+                            "combinator": "and"}, "renameOutput": True, "outputKey": "make"},
+            {"conditions": {"options": {"caseSensitive": True, "leftValue": "", "typeValidation": "loose"},
+                            "conditions": [{"leftValue": "={{ $json.action }}", "rightValue": "reply",
+                                            "operator": {"type": "string", "operation": "equals"}}],
+                            "combinator": "and"}, "renameOutput": True, "outputKey": "reply"}]},
+        "options": {}}),
+    code("Generate input", [660, 200], "const c = $('Read message').first().json;\n"
+         "return [{ json: { topic: c.topic, owner_facts: c.owner_facts, owner_script: c.owner_script, notes: '' } }];"),
+    node("Run Generate", "n8n-nodes-base.executeWorkflow", 1.2, [880, 200], {
+        "workflowId": {"__rl": True, "value": GEN_WF, "mode": "id"}, "options": {"waitForSubWorkflow": False}}),
+    tg_send("Telegram: started", [1100, 200], "={{ $('Read message').first().json.chat }}",
+            "={{ $('Read message').first().json.mode === 'script' ? '🎬 आपकी script से reel बन रही है। 5-6 मिनट में approval के लिए आएगी।' : '🎬 Reel बन रही है: ' + $('Read message').first().json.topic + '\\n5-6 मिनट में approval के लिए आएगी।' }}"),
+    tg_send("Telegram: help", [660, 400], "={{ $json.chat }}", "={{ $json.text }}"),
+]
+conn = {}
+link(conn, "Telegram message", ["Read message"])
+link(conn, "Read message", ["What to do?"])
+link(conn, "What to do?", ["Generate input"], ["Telegram: help"])
+chain(conn, ["Generate input", "Run Generate", "Telegram: started"])
+save("CK Reel – Telegram bot (reel / script)", nodes, conn, "ck_reel_telegram_bot.json", ERR_WF)
+
 # ------------------------------------------------------------------ topic scheduler
 TCFG = r"""
 return [{ json: {

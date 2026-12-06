@@ -1,0 +1,245 @@
+{
+  "name": "CK Reel – Telegram bot (reel / script)",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "name": "Telegram message",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      },
+      "webhookId": "7c2d9e41-3b6a-4f58-a0d1-9e8b5c4f2a17"
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $json.message || {};\nconst chat = String((m.chat || {}).id || '');\nconst text = String(m.text || '').trim();\nconst HELP = [\n  'नई reel बनवाने के दो तरीके:',\n  '',\n  '1️⃣ सिर्फ़ topic (Claude script लिखेगा):',\n  'reel PAN कार्ड correction',\n  'हमारे सेंटर पर PAN कार्ड correction होता है   ← (optional) नीचे की lines = पक्की जानकारी',\n  '',\n  '2️⃣ पूरी script (उसी के शब्दों से reel):',\n  'script',\n  'क्या आपका PAN कार्ड खो गया है? ...पूरी script...',\n  '',\n  'Script 60-70 सेकंड (लगभग 150-180 शब्द) से छोटी रखें।',\n].join('\\n');\nif (chat !== '8603561676') return [{ json: { action: 'ignore', chat } }];\nconst lines = text.split(/\\r?\\n/);\nconst first = lines[0].trim();\nconst word = (first.split(/\\s+/)[0] || '').toLowerCase().replace(/[:：]$/, '');\nconst restFirst = first.slice(first.split(/\\s+/)[0].length).replace(/^[\\s:：-]+/, '').trim();\nconst rest = lines.slice(1).join('\\n').trim();\nif (['reel', 'रील', '/reel'].includes(word)) {\n  const topic = restFirst || lines[1] || '';\n  const facts = restFirst ? rest : lines.slice(2).join('\\n').trim();\n  if (!topic) return [{ json: { action: 'reply', chat, text: 'Topic लिखना रह गया।\\n\\n' + HELP } }];\n  return [{ json: { action: 'make', chat, topic: topic.slice(0, 200), owner_facts: facts.slice(0, 2000), owner_script: '', mode: 'topic' } }];\n}\nif (['script', 'स्क्रिप्ट', '/script'].includes(word)) {\n  const script = [restFirst, rest].filter(Boolean).join('\\n').trim();\n  if (script.length < 40) return [{ json: { action: 'reply', chat, text: 'Script बहुत छोटी है या खाली है।\\n\\n' + HELP } }];\n  if (script.length > 1500) return [{ json: { action: 'reply', chat, text: 'Script बहुत लंबी है (' + script.length + ' अक्षर)। Reel 90 सेकंड से छोटी रहती है, इसलिए लगभग 1000 अक्षर तक रखें।' } }];\n  return [{ json: { action: 'make', chat, topic: '', owner_facts: '', owner_script: script, mode: 'script' } }];\n}\nreturn [{ json: { action: 'reply', chat, text: HELP } }];"
+      },
+      "name": "Read message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "make",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "make"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "What to do?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Read message').first().json;\nreturn [{ json: { topic: c.topic, owner_facts: c.owner_facts, owner_script: c.owner_script, notes: '' } }];"
+      },
+      "name": "Generate input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "qNOvVhq5lZ5kWGBz",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "name": "Run Generate",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Read message').first().json.chat }}",
+        "text": "={{ $('Read message').first().json.mode === 'script' ? '🎬 आपकी script से reel बन रही है। 5-6 मिनट में approval के लिए आएगी।' : '🎬 Reel बन रही है: ' + $('Read message').first().json.topic + '\\n5-6 मिनट में approval के लिए आएगी।' }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Telegram: started",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        200
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Telegram: help",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        400
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram message": {
+      "main": [
+        [
+          {
+            "node": "Read message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read message": {
+      "main": [
+        [
+          {
+            "node": "What to do?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "What to do?": {
+      "main": [
+        [
+          {
+            "node": "Generate input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: help",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate input": {
+      "main": [
+        [
+          {
+            "node": "Run Generate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Generate": {
+      "main": [
+        [
+          {
+            "node": "Telegram: started",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "CzAzBiM9xFjnsVX2"
+  },
+  "pinData": {}
+}

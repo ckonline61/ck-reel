@@ -19,6 +19,7 @@ return [{ json: {
   topic: pick('Topic', 'topic'),
   source_url: pick('Source URL (optional)', 'Official source URL', 'source_url'),
   owner_facts: pick('पक्की जानकारी (मेरी तरफ़ से)', 'owner_facts'),
+  owner_script: pick('पूरी script (मेरी लिखी)', 'owner_script'),
   notes: pick('Notes', 'notes'),
   // ---- editable settings ----
   claude_model: 'claude-haiku-5-5',
@@ -50,7 +51,7 @@ return [{ json: {
 
 PREP = r"""
 const c = $('Config').first().json;
-if (!c.topic) throw new Error('Topic खाली है');
+if (!c.topic && !c.owner_script) throw new Error('Topic या script में से कुछ तो दें');
 const html = String($json.html || $json.data || '');
 let text = html
   .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -74,6 +75,23 @@ const system = `तुम CK Online सेंटर, मैनपुर (छत�
 7. Characters, backgrounds, icons सिर्फ़ दी गई list से।
 सबसे आख़िर में सिर्फ़ यह JSON लौटाओ (कोई markdown नहीं):
 {"title": "छोटा शीर्षक", "scenes": [{"tts_text": "...", "headline": "3-6 शब्द या null", "bubble": "किरदार का छोटा डायलॉग या null", "bubble_side": "left|right", "characters": [{"name": "presenter", "position": "left|center|right", "enter": "slide_left|slide_right|pop|fade|none"}], "background": "studio_blue", "icon": "check या null"}], "caption": "Instagram caption (हिंदी)", "hashtags": ["#..."], "facebook_description": "...", "claims": [{"claim": "...", "source": "owner या URL"}], "sources": [{"url": "...", "title": "..."}], "uncertain": ["जो बात पक्की नहीं हुई या sources में टकराव"]}`;
+
+const scriptSystem = `तुम CK Online सेंटर, मैनपुर (छत्तीसगढ़) की हिंदी educational comic reel के लिए storyboard बनाते हो।
+मालिक ने पूरी SCRIPT खुद लिखी है। नियम:
+1. SCRIPT के शब्द ही बोले जाएँगे। शब्द, क्रम और तथ्य मत बदलो, कुछ नया मत जोड़ो, कुछ मत छोड़ो। सिर्फ़ वर्तनी/विराम-चिह्न ठीक कर सकते हो और अंग्रेज़ी में लिखे हिंदी शब्दों को देवनागरी में लिख सकते हो।
+2. SCRIPT को क्रम से 3 से 10 scenes में बाँटो; हर scene का tts_text 1-2 वाक्य (अधिकतम 250 अक्षर)।
+3. Closing line ("ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर...") मत जोड़ो, वह अपने-आप जुड़ेगी; अगर SCRIPT के आख़िर में ऐसी ही line है तो उसे हटा दो।
+4. headline, bubble, characters, background, icon, caption, hashtags तुम चुनो (characters/backgrounds/icons सिर्फ़ दी गई list से)। caption में SCRIPT से बाहर का कोई तथ्य मत डालो।
+5. claims में हर तथ्य का source "owner" लिखो।
+सिर्फ़ यह JSON लौटाओ (कोई markdown नहीं):
+{"title": "छोटा शीर्षक", "scenes": [{"tts_text": "...", "headline": "3-6 शब्द या null", "bubble": "छोटा डायलॉग या null", "bubble_side": "left|right", "characters": [{"name": "presenter", "position": "left|center|right", "enter": "slide_left|slide_right|pop|fade|none"}], "background": "studio_blue", "icon": "check या null"}], "caption": "...", "hashtags": ["#..."], "facebook_description": "...", "claims": [{"claim": "...", "source": "owner"}], "sources": [], "uncertain": []}`;
+const scriptUser = `${c.topic ? 'TOPIC: ' + c.topic + '\n' : ''}SCRIPT:\n${c.owner_script}\n\nALLOWED characters: ${c.assets.characters.join(', ')}
+ALLOWED backgrounds: ${c.assets.backgrounds.join(', ')}
+ALLOWED icons: ${c.assets.icons.join(', ')}`;
+if (c.owner_script) {
+  return [{ json: { source_text: '', source_host: '', source_official: false, mode: 'script',
+    request: { model: c.claude_model, max_tokens: 8000, system: scriptSystem, messages: [{ role: 'user', content: scriptUser }] } } }];
+}
 
 const user = `TOPIC: ${c.topic}
 ${c.owner_facts ? 'OWNER FACTS (पक्की जानकारी, ज़रूर इस्तेमाल करो):\n' + c.owner_facts + '\n' : ''}${c.notes ? 'NOTES: ' + c.notes + '\n' : ''}${c.source_url ? 'SOURCE URL: ' + c.source_url + '\n' : ''}ALLOWED characters: ${c.assets.characters.join(', ')}
@@ -115,10 +133,12 @@ const okBg = n => c.assets.backgrounds.includes(n) ? `backgrounds/${n}.png` : 'b
 const okIcon = n => n && c.assets.icons.includes(n) ? `icons/${n}.png` : null;
 const cut = (s, n) => (s == null || s === 'null') ? null : String(s).trim().slice(0, n) || null;
 
-const scenes = (d.scenes || []).slice(0, 6).map((s, i) => ({
+const scriptMode = !!c.owner_script;
+const maxChars = scriptMode ? 300 : 220;
+const scenes = (d.scenes || []).slice(0, scriptMode ? 10 : 6).map((s, i) => ({
   id: 's' + (i + 1),
-  tts_text: cut(s.tts_text, 220),
-  subtitle: cut(s.tts_text, 220),
+  tts_text: cut(s.tts_text, maxChars),
+  subtitle: cut(s.tts_text, maxChars),
   headline: cut(s.headline, 40),
   bubble: cut(s.bubble, 60) ? { text: cut(s.bubble, 60), side: s.bubble_side === 'right' ? 'right' : 'left', delay: 0.5 } : null,
   characters: (s.characters || []).slice(0, 2).map(ch => ({
@@ -138,7 +158,7 @@ scenes.push({ id: 'closing', tts_text: c.closing_line, subtitle: c.closing_line,
 
 // money rule (owner's standing rule) - relaxed only when the owner's own facts talk about money
 const banned = new RegExp(c.banned, 'i');
-if (!banned.test(c.owner_facts || '')) {
+if (!banned.test((c.owner_facts || '') + ' ' + (c.owner_script || ''))) {
   const texts = [d.title, d.caption, d.facebook_description, ...(d.hashtags || []),
     ...scenes.flatMap(s => [s.tts_text, s.headline, s.bubble && s.bubble.text])].filter(Boolean);
   const moneyHits = texts.filter(t => banned.test(t));
@@ -152,12 +172,12 @@ const seen = new Set();
 const sources = [...(c.source_url ? [{ url: c.source_url, title: 'दिया गया link' }] : []), ...(d.sources || []), ...cited]
   .filter(s => s && s.url && !seen.has(s.url) && seen.add(s.url))
   .map(s => ({ url: s.url, title: s.title || '', official: /\.(gov|nic)\.in(\/|$)/i.test(s.url), checked_at: new Date().toISOString() }));
-const needs_review = unsourced.length > 0 || (d.uncertain || []).length > 0;
+const needs_review = !scriptMode && (unsourced.length > 0 || (d.uncertain || []).length > 0);
 
 return [{ json: {
   title: cut(d.title, 80) || c.topic,
   scenes, caption: d.caption || '', hashtags: d.hashtags || [], facebook_description: d.facebook_description || '',
-  owner_facts: c.owner_facts || '',
+  owner_facts: c.owner_facts || '', owner_script: c.owner_script || '',
   sources, claims, unverified_claims: unsourced, uncertain: d.uncertain || [], needs_review,
   usage: { claude_input_tokens: usage.input_tokens || 0, claude_output_tokens: usage.output_tokens || 0,
            web_searches: searches, claude_cost_usd_estimate: Number(cost.toFixed(5)) },
@@ -215,7 +235,7 @@ return [{
     caption: draft.caption, hashtags: draft.hashtags, facebook_description: draft.facebook_description,
     script: draft.scenes.map(s => s.tts_text),
     sources: draft.sources, claims: draft.claims, unverified_claims: draft.unverified_claims, uncertain: draft.uncertain,
-    owner_facts: draft.owner_facts, usage: draft.usage,
+    owner_facts: draft.owner_facts, owner_script: draft.owner_script, usage: draft.usage,
   },
   binary: $input.first().binary,
 }];
@@ -230,6 +250,7 @@ lines.push('अवधि: ' + d.duration_s + ' सेकंड | web searches: '
 lines.push('');
 lines.push('📜 Script:');
 d.script.forEach((s, i) => lines.push((i + 1) + '. ' + s));
+if (d.owner_script) { lines.push(''); lines.push('✍️ आपकी script से बनी (शब्द वही रखे गए)'); }
 if (d.owner_facts) { lines.push(''); lines.push('👤 आपकी दी हुई जानकारी (पक्की मानी गई):'); lines.push(d.owner_facts.slice(0, 500)); }
 lines.push('');
 lines.push('🔗 Sources:');
@@ -253,7 +274,7 @@ const cfg = $('Config').first().json;
 const d = $('Draft ready').first().json;
 return [{ json: { decision, when, note, job_id: d.job_id, title: d.title,
   caption: d.caption, hashtags: d.hashtags, facebook_description: d.facebook_description,
-  topic: cfg.topic, source_url: cfg.source_url, owner_facts: cfg.owner_facts,
+  topic: cfg.topic, source_url: cfg.source_url, owner_facts: cfg.owner_facts, owner_script: cfg.owner_script,
   notes: [cfg.notes, note ? 'पिछले draft पर फीडबैक: ' + note : ''].filter(Boolean).join('\n') } }];
 """
 
@@ -321,7 +342,8 @@ nodes = [
         "formTitle": "CK Online – नया Reel",
         "formDescription": "Topic डालें। Claude web पर अलग-अलग sources देखेगा। आपकी लिखी 'पक्की जानकारी' ज़रूर reel में जाएगी।",
         "formFields": {"values": [
-            {"fieldLabel": "Topic", "placeholder": "जैसे: उद्यम रजिस्ट्रेशन की ज़रूरी बातें", "requiredField": True},
+            {"fieldLabel": "Topic", "placeholder": "जैसे: उद्यम रजिस्ट्रेशन की ज़रूरी बातें (script दें तो optional)"},
+            {"fieldLabel": "पूरी script (मेरी लिखी)", "fieldType": "textarea", "placeholder": "अपनी script दें तो reel उसी के शब्दों से बनेगी (optional)"},
             {"fieldLabel": "पक्की जानकारी (मेरी तरफ़ से)", "fieldType": "textarea", "placeholder": "जो बात आप पक्का reel में चाहते हैं (optional)"},
             {"fieldLabel": "Source URL (optional)", "placeholder": "कोई ख़ास link हो तो (optional)"},
             {"fieldLabel": "Notes", "fieldType": "textarea", "placeholder": "कोई ख़ास बात जो reel में चाहिए (optional)"},
