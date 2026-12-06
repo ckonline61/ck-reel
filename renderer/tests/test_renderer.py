@@ -230,3 +230,16 @@ def test_mixing_narration_modes_rejected():
     with pytest.raises(Exception):
         Storyboard(title="x", narration_audio="uploads/a.wav",
                    scenes=[{"id": "a", "narration_audio": "uploads/b.wav"}])
+
+
+def test_ledger_roundtrip(client):
+    h = {"Authorization": "Bearer " + os.environ["RENDER_API_TOKEN"]}
+    assert client.post("/ledger", json={"kind": "script", "usd": 0.03, "topic": "PAN कार्ड"}).status_code == 401
+    assert client.post("/ledger", json={"kind": "script", "usd": 0.03, "topic": "PAN कार्ड"}, headers=h).status_code == 200
+    assert client.post("/ledger", json={"kind": "draft", "usd": 0, "topic": "PAN कार्ड"}, headers=h).status_code == 200
+    assert client.post("/ledger", json={"kind": "BAD kind", "usd": 1}, headers=h).status_code == 422
+    s = client.get("/ledger/summary", headers=h).json()
+    assert s["usd_total"] >= 0.03 and s["counts"]["draft"] >= 1 and "PAN कार्ड" in s["recent_topics"]
+    assert client.get("/ledger/summary?month=bad", headers=h).status_code == 400
+    st = client.get("/stats", headers=h).json()
+    assert st["disk_free_gb"] > 0 and "jobs_kept" in st

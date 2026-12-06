@@ -1,0 +1,185 @@
+{
+  "name": "CK Reel – Daily report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 21 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Every day 9 PM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://ck-renderer:8000/health",
+        "options": {}
+      },
+      "name": "Renderer health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://ck-renderer:8000/stats",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "Disk stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://ck-renderer:8000/ledger/summary",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "Month spend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const budget = 5;\nconst safe = n => { try { return $(n).first().json; } catch (e) { return {}; } };\nconst h = safe('Renderer health'), st = safe('Disk stats'), s = safe('Month spend');\nconst warn = [];\nif (!h.ok) warn.push('Renderer ठीक नहीं: ' + JSON.stringify(h.checks || h.error || h).slice(0, 200));\nif (st.disk_used_pct > 85) warn.push('Disk ' + st.disk_used_pct + '% भर गई');\nif (s.usd_total >= budget * 0.8) warn.push('Budget का ' + Math.round(100 * s.usd_total / budget) + '% खर्च हो चुका');\nconst c = s.counts || {};\nconst lines = [(warn.length ? '⚠️' : '✅') + ' CK Reel दैनिक रिपोर्ट (' + (s.month || '') + ')',\n  'Reels: draft ' + (c.draft || 0) + ' | publish ' + (c.published || 0),\n  'Claude खर्च: $' + (s.usd_total || 0).toFixed(3) + ' / $' + budget + ' (आज $' + (s.usd_today || 0).toFixed(3) + ')',\n  'Disk: ' + (st.disk_free_gb ?? '?') + ' GB खाली (' + (st.disk_used_pct ?? '?') + '% भरी), reels रखी: ' + (st.jobs_kept ?? '?'),\n  'Renderer: ' + (h.ok ? 'ठीक' : 'गड़बड़') + ', queue ' + (h.queue ?? '?')];\nif (warn.length) lines.push('', ...warn.map(w => '• ' + w));\nreturn [{ json: { text: lines.join('\\n') } }];"
+      },
+      "name": "Report text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "8603561676",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Telegram: report",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every day 9 PM": {
+      "main": [
+        [
+          {
+            "node": "Renderer health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Renderer health": {
+      "main": [
+        [
+          {
+            "node": "Disk stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Disk stats": {
+      "main": [
+        [
+          {
+            "node": "Month spend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Month spend": {
+      "main": [
+        [
+          {
+            "node": "Report text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report text": {
+      "main": [
+        [
+          {
+            "node": "Telegram: report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

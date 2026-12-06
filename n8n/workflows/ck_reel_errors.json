@@ -1,0 +1,79 @@
+{
+  "name": "CK Reel – Errors (Telegram alert)",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Workflow failed",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $json.execution || {}, w = $json.workflow || {}, t = $json.trigger || {};\nconst msg = (e.error && e.error.message) || (t.error && t.error.message) || 'unknown error';\nconst lines = ['🚨 गड़बड़ी: ' + (w.name || 'workflow'),\n  'Node: ' + (e.lastNodeExecuted || (t.error && t.error.node && t.error.node.name) || '-'),\n  'Error: ' + String(msg).slice(0, 800)];\nif (e.url) lines.push(e.url);\nreturn [{ json: { text: lines.join('\\n') } }];"
+      },
+      "name": "Alert text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "8603561676",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Telegram: alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        0
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Workflow failed": {
+      "main": [
+        [
+          {
+            "node": "Alert text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert text": {
+      "main": [
+        [
+          {
+            "node": "Telegram: alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,489 @@
+{
+  "name": "CK Reel – Daily topic ideas",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Every day 10 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: {\n  // ---- editable settings ----\n  claude_model: 'claude-haiku-5-5', price_in_per_mtok: 0.10, price_out_per_mtok: 0.50, price_per_web_search: 0.01,\n  monthly_budget_usd: 5,\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n  generate_workflow_id: '',\n  services: 'आधार, PAN कार्ड (नया और correction), वोटर ID, आय/जाति/निवास प्रमाण पत्र, राशन कार्ड, आयुष्मान कार्ड, ' +\n            'PM-Kisan, e-Shram, उद्यम/MSME रजिस्ट्रेशन, GST, income tax return, scholarship, पेंशन, सरकारी भर्ती के online form',\n}}];"
+      },
+      "name": "Topic config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Topic config').first().json.renderer }}/ledger/summary",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "Spend so far",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Topic config').first().json;\nconst s = $json;\nif (s.usd_total >= c.monthly_budget_usd)\n  throw new Error('इस महीने का Claude budget ($' + c.monthly_budget_usd + ') पूरा हो गया: $' + s.usd_total);\nconst today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);\nconst system = `तुम CK Online सेंटर, मैनपुर (ज़िला गरियाबंद, छत्तीसगढ़) के लिए Instagram/Facebook reel के topic सुझाते हो।\nसेंटर की सेवाएँ: ${c.services}।\nweb_search से देखो कि अभी (आज ${today}) कौन-सी सरकारी योजना, आख़िरी तारीख़, नया नियम या मौसमी काम लोगों के लिए काम का है - ख़ासकर छत्तीसगढ़ और गाँव के लोगों के लिए।\nनियम: 3 अलग-अलग topic, हर एक सेंटर की किसी सेवा से जुड़ा हो; पैसे/फीस की बात topic में नहीं; नीचे दिए पुराने topics दोहराना नहीं।\nसिर्फ़ यह JSON लौटाओ: {\"topics\": [{\"topic\": \"छोटा साफ़ topic (हिंदी)\", \"why\": \"अभी क्यों काम का है - 1 वाक्य\", \"source\": \"URL\"}]}`;\nconst user = 'पिछले topics (दोहराना नहीं):\\n' + ((s.recent_topics || []).slice(0, 40).join('\\n') || '(कोई नहीं)');\nreturn [{ json: { request: { model: c.claude_model, max_tokens: 6000, system,\n  tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3,\n            user_location: { type: 'approximate', country: 'IN', region: 'Chhattisgarh' } }],\n  messages: [{ role: 'user', content: user }] } } }];"
+      },
+      "name": "Topic prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "options": {
+          "timeout": 120000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}"
+      },
+      "name": "Claude: topics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "anthropicApi": {
+          "id": "",
+          "name": "Claude API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Topic config').first().json;\nconst u = $json.usage || {};\nconst searches = (u.server_tool_use || {}).web_search_requests || 0;\nconst usd = (u.input_tokens || 0) / 1e6 * c.price_in_per_mtok + (u.output_tokens || 0) / 1e6 * c.price_out_per_mtok + searches * c.price_per_web_search;\nconst raw = ($json.content || []).filter(b => b.type === 'text').map(b => b.text).join('');\nlet topics = [];\ntry { topics = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)).topics || []; } catch (e) {}\ntopics = topics.filter(t => t && t.topic).slice(0, 3);\nif (!topics.length) throw new Error('Claude से topics नहीं मिले: ' + raw.slice(-200));\nconst msg = ['🗓️ आज के reel topics:', ''];\ntopics.forEach((t, i) => { msg.push((i + 1) + '. ' + t.topic); if (t.why) msg.push('   ' + t.why); });\nmsg.push('', 'एक चुनें, या \"अपना topic\" में लिखें। सेंटर से जुड़ी पक्की बात भी लिख सकते हैं।');\nreturn [{ json: { topics, text: msg.join('\\n').slice(0, 3800),\n  ledger: { kind: 'topics', usd: Number(usd.toFixed(5)), note: topics.map(t => t.topic).join(' | ') } } }];"
+      },
+      "name": "Parse topics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Topic config').first().json.renderer }}/ledger",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ledger) }}"
+      },
+      "name": "Log cost",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $('Topic config').first().json.telegram_chat_id }}",
+        "message": "={{ $('Parse topics').first().json.text }}",
+        "responseType": "customForm",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Topic",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "1"
+                  },
+                  {
+                    "option": "2"
+                  },
+                  {
+                    "option": "3"
+                  },
+                  {
+                    "option": "अपना topic"
+                  },
+                  {
+                    "option": "आज नहीं"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "अपना topic",
+              "placeholder": "अगर ऊपर 'अपना topic' चुना है"
+            },
+            {
+              "fieldLabel": "पक्की जानकारी",
+              "fieldType": "textarea",
+              "placeholder": "जैसे: यह काम हमारे सेंटर पर होता है (optional)"
+            }
+          ]
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 12,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "name": "Telegram: pick topic",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1540,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      },
+      "webhookId": "ck-reel-topic-pick"
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $json.data || $json;\nconst pick = (...k) => { for (const x of k) if (r[x] !== undefined && r[x] !== null) return String(r[x]).trim(); return ''; };\nconst choice = pick('Topic', 'topic');\nconst topics = $('Parse topics').first().json.topics;\nlet topic = '';\nif (/^[123]/.test(choice)) topic = (topics[Number(choice[0]) - 1] || {}).topic || '';\nelse if (choice.startsWith('अपना')) topic = pick('अपना topic');\nconst go = topic ? 'yes' : 'no';\nreturn [{ json: { go, topic, owner_facts: pick('पक्की जानकारी'), notes: '',\n  ledger: { kind: 'topic_pick', usd: 0, topic: topic || '(skip)' } } }];"
+      },
+      "name": "Choice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "Make_reel?",
+              "leftValue": "={{ $json.go }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Make reel?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Topic config').first().json.renderer }}/ledger",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Choice').first().json.ledger) }}"
+      },
+      "name": "Log pick",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        200
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Choice').first().json;\nreturn [{ json: { topic: c.topic, owner_facts: c.owner_facts, notes: c.notes } }];"
+      },
+      "name": "Generate input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $('Topic config').first().json.generate_workflow_id }}",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "name": "Run Generate",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2640,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Topic config').first().json.telegram_chat_id }}",
+        "text": "=🎬 Reel बन रही है: {{ $('Choice').first().json.topic }}\n5-6 मिनट में approval के लिए आएगी।",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Telegram: started",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2860,
+        200
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every day 10 AM": {
+      "main": [
+        [
+          {
+            "node": "Topic config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Topic config": {
+      "main": [
+        [
+          {
+            "node": "Spend so far",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Spend so far": {
+      "main": [
+        [
+          {
+            "node": "Topic prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Topic prompt": {
+      "main": [
+        [
+          {
+            "node": "Claude: topics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: topics": {
+      "main": [
+        [
+          {
+            "node": "Parse topics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse topics": {
+      "main": [
+        [
+          {
+            "node": "Log cost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log cost": {
+      "main": [
+        [
+          {
+            "node": "Telegram: pick topic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: pick topic": {
+      "main": [
+        [
+          {
+            "node": "Choice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choice": {
+      "main": [
+        [
+          {
+            "node": "Make reel?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make reel?": {
+      "main": [
+        [
+          {
+            "node": "Log pick",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Log pick": {
+      "main": [
+        [
+          {
+            "node": "Generate input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate input": {
+      "main": [
+        [
+          {
+            "node": "Run Generate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Generate": {
+      "main": [
+        [
+          {
+            "node": "Telegram: started",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

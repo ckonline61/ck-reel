@@ -48,7 +48,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const f = $json;\nconst pick = (...keys) => { for (const k of keys) if (f[k] !== undefined) return String(f[k]).trim(); return ''; };\nreturn [{ json: {\n  topic: pick('Topic', 'topic'),\n  source_url: pick('Source URL (optional)', 'Official source URL', 'source_url'),\n  owner_facts: pick('पक्की जानकारी (मेरी तरफ़ से)', 'owner_facts'),\n  notes: pick('Notes', 'notes'),\n  // ---- editable settings ----\n  claude_model: 'claude-haiku-5-5',\n  price_in_per_mtok: 0.10,   // USD, Haiku 5.5, prompts up to 100k tokens (estimate only)\n  price_out_per_mtok: 0.50,\n  max_cost_per_reel_usd: 0.15,\n  web_search_max_uses: 4,\n  price_per_web_search: 0.01,   // USD ($10 per 1,000 searches)\n  tts_url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',\n  tts_voice: 'Charon',\n  tts_style: 'Read this aloud in Hindi with a warm, clear, friendly presenter voice at a natural pace:',\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n  preset: '1080p',\n  official_domains: ['.gov.in', '.nic.in'],\n  closing_line: 'ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर, मैनपुर से जुड़े रहें।',\n  banned: 'मुफ्त|मुफ़्त|फ्री|\\\\bfree\\\\b|खर्च|पैसा|पैसे|फीस|शुल्क|रुपय|रुपए|₹|चार्ज|\\\\bcharge|कीमत|लागत|सस्त|महंग|\\\\bprice|\\\\bcost|\\\\bfees?\\\\b',\n  brand: { name: 'CK Online सेंटर', tagline: 'मैनपुर, छत्तीसगढ़', primary_color: '#0D4164', accent_color: '#E2650C', logo: 'brand/ck_logo.png' },\n  music: { asset: 'music/soft_pad.wav', volume: 0.10, duck: true },\n  assets: {\n    characters: ['presenter', 'presenter_wave', 'farmer', 'shopkeeper', 'student', 'customer_woman', 'teacher', 'office_worker'],\n    backgrounds: ['studio_blue', 'csc_office', 'village', 'shop'],\n    icons: ['check', 'warning', 'document', 'id_card', 'phone', 'calendar', 'question'],\n  },\n}}];"
+        "jsCode": "const f = $json;\nconst pick = (...keys) => { for (const k of keys) if (f[k] !== undefined) return String(f[k]).trim(); return ''; };\nreturn [{ json: {\n  topic: pick('Topic', 'topic'),\n  source_url: pick('Source URL (optional)', 'Official source URL', 'source_url'),\n  owner_facts: pick('पक्की जानकारी (मेरी तरफ़ से)', 'owner_facts'),\n  notes: pick('Notes', 'notes'),\n  // ---- editable settings ----\n  claude_model: 'claude-haiku-5-5',\n  price_in_per_mtok: 0.10,   // USD, Haiku 5.5, prompts up to 100k tokens (estimate only)\n  price_out_per_mtok: 0.50,\n  max_cost_per_reel_usd: 0.15,\n  monthly_budget_usd: 5,        // Claude का महीने का अधिकतम खर्च (scripts + topic ideas)\n  web_search_max_uses: 4,\n  price_per_web_search: 0.01,   // USD ($10 per 1,000 searches)\n  tts_url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',\n  tts_voice: 'Charon',\n  tts_style: 'Read this aloud in Hindi with a warm, clear, friendly presenter voice at a natural pace:',\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n  publish_workflow_id: '',\n  preset: '1080p',\n  official_domains: ['.gov.in', '.nic.in'],\n  closing_line: 'ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर, मैनपुर से जुड़े रहें।',\n  banned: 'मुफ्त|मुफ़्त|फ्री|\\\\bfree\\\\b|खर्च|पैसा|पैसे|फीस|शुल्क|रुपय|रुपए|₹|चार्ज|\\\\bcharge|कीमत|लागत|सस्त|महंग|\\\\bprice|\\\\bcost|\\\\bfees?\\\\b',\n  brand: { name: 'CK Online सेंटर', tagline: 'मैनपुर, छत्तीसगढ़', primary_color: '#0D4164', accent_color: '#E2650C', logo: 'brand/ck_logo.png' },\n  music: { asset: 'music/soft_pad.wav', volume: 0.10, duck: true },\n  assets: {\n    characters: ['presenter', 'presenter_wave', 'farmer', 'shopkeeper', 'student', 'customer_woman', 'teacher', 'office_worker'],\n    backgrounds: ['studio_blue', 'csc_office', 'village', 'shop'],\n    icons: ['check', 'warning', 'document', 'id_card', 'phone', 'calendar', 'question'],\n  },\n}}];"
       },
       "name": "Config",
       "type": "n8n-nodes-base.code",
@@ -61,7 +61,41 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "={{ $json.source_url || 'https://example.invalid/' }}",
+        "url": "={{ $('Config').first().json.renderer }}/ledger/summary",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "Spend so far",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        330,
+        460
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Config').first().json;\nif ($json.usd_total >= c.monthly_budget_usd)\n  throw new Error('इस महीने का Claude budget ($' + c.monthly_budget_usd + ') पूरा हो गया: $' + $json.usd_total + '. Config में monthly_budget_usd बढ़ाएँ।');\nreturn [{ json: { ...c, month_spend_usd: $json.usd_total } }];"
+      },
+      "name": "Budget OK?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Config').first().json.source_url || 'https://example.invalid/' }}",
         "options": {
           "timeout": 30000,
           "response": {
@@ -145,7 +179,45 @@
     },
     {
       "parameters": {
-        "jsCode": "const c = $('Config').first().json;\nconst prep = $('Prepare prompt').first().json;\nconst usage = $json.usage || {};\nconst blocks = $json.content || [];\nconst cited = [];\nfor (const b of blocks) for (const ci of (b.citations || [])) if (ci.url) cited.push({ url: ci.url, title: ci.title || '' });\n// with web search the answer can be split over several text blocks: join them, take the outer JSON\nconst raw = blocks.filter(b => b.type === 'text').map(b => b.text).join('');\nconst i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}');\nlet d;\ntry { d = JSON.parse(raw.slice(i0, i1 + 1)); }\ncatch (e) { throw new Error('Claude ने valid JSON नहीं लौटाया (stop_reason=' + $json.stop_reason + '): ' + raw.slice(-200)); }\n\nconst searches = (usage.server_tool_use || {}).web_search_requests || 0;\nconst cost = (usage.input_tokens || 0) / 1e6 * c.price_in_per_mtok + (usage.output_tokens || 0) / 1e6 * c.price_out_per_mtok\n           + searches * c.price_per_web_search;\nif (cost > c.max_cost_per_reel_usd) throw new Error('Script cost estimate $' + cost.toFixed(4) + ' > limit');\n\nconst okChar = n => c.assets.characters.includes(n) ? `characters/${n}.png` : null;\nconst okBg = n => c.assets.backgrounds.includes(n) ? `backgrounds/${n}.png` : 'backgrounds/csc_office.png';\nconst okIcon = n => n && c.assets.icons.includes(n) ? `icons/${n}.png` : null;\nconst cut = (s, n) => (s == null || s === 'null') ? null : String(s).trim().slice(0, n) || null;\n\nconst scenes = (d.scenes || []).slice(0, 6).map((s, i) => ({\n  id: 's' + (i + 1),\n  tts_text: cut(s.tts_text, 220),\n  subtitle: cut(s.tts_text, 220),\n  headline: cut(s.headline, 40),\n  bubble: cut(s.bubble, 60) ? { text: cut(s.bubble, 60), side: s.bubble_side === 'right' ? 'right' : 'left', delay: 0.5 } : null,\n  characters: (s.characters || []).slice(0, 2).map(ch => ({\n    asset: okChar(ch.name), position: ['left', 'center', 'right'].includes(ch.position) ? ch.position : 'left',\n    enter: ['slide_left', 'slide_right', 'pop', 'fade', 'none'].includes(ch.enter) ? ch.enter : 'slide_left',\n  })).filter(ch => ch.asset),\n  background: okBg(s.background),\n  icon: okIcon(s.icon),\n  camera: { zoom_from: 1.0, zoom_to: i % 2 ? 1.0 : 1.07, pan_x: i % 2 ? -0.02 : 0 },\n})).filter(s => s.tts_text);\nif (scenes.length < 3) throw new Error('Script में 3 से कम scenes हैं');\nif (!scenes[0].characters.some(ch => ch.asset.includes('presenter')))\n  scenes[0].characters.unshift({ asset: 'characters/presenter.png', position: 'left', enter: 'slide_left' });\nscenes.push({ id: 'closing', tts_text: c.closing_line, subtitle: c.closing_line, headline: 'CK Online सेंटर, मैनपुर',\n  bubble: null, characters: [{ asset: 'characters/presenter_wave.png', position: 'center', enter: 'pop' }],\n  background: 'backgrounds/studio_blue.png', icon: null, tail_pad: 0.8, camera: { zoom_from: 1.0, zoom_to: 1.04 } });\n\n// money rule (owner's standing rule) - relaxed only when the owner's own facts talk about money\nconst banned = new RegExp(c.banned, 'i');\nif (!banned.test(c.owner_facts || '')) {\n  const texts = [d.title, d.caption, d.facebook_description, ...(d.hashtags || []),\n    ...scenes.flatMap(s => [s.tts_text, s.headline, s.bubble && s.bubble.text])].filter(Boolean);\n  const moneyHits = texts.filter(t => banned.test(t));\n  if (moneyHits.length) throw new Error('पैसे से जुड़ा शब्द मिला, draft रोका गया: ' + moneyHits.join(' | ').slice(0, 300));\n}\n\n// sources: owner facts count as confirmed; everything else must name a source (informational flag only)\nconst claims = (d.claims || []).map(cl => ({ ...cl, owner: String(cl.source || '').trim().toLowerCase() === 'owner' }));\nconst unsourced = claims.filter(cl => !cl.owner && !/^https?:\\/\\//i.test(String(cl.source || '')));\nconst seen = new Set();\nconst sources = [...(c.source_url ? [{ url: c.source_url, title: 'दिया गया link' }] : []), ...(d.sources || []), ...cited]\n  .filter(s => s && s.url && !seen.has(s.url) && seen.add(s.url))\n  .map(s => ({ url: s.url, title: s.title || '', official: /\\.(gov|nic)\\.in(\\/|$)/i.test(s.url), checked_at: new Date().toISOString() }));\nconst needs_review = unsourced.length > 0 || (d.uncertain || []).length > 0;\n\nreturn [{ json: {\n  title: cut(d.title, 80) || c.topic,\n  scenes, caption: d.caption || '', hashtags: d.hashtags || [], facebook_description: d.facebook_description || '',\n  owner_facts: c.owner_facts || '',\n  sources, claims, unverified_claims: unsourced, uncertain: d.uncertain || [], needs_review,\n  usage: { claude_input_tokens: usage.input_tokens || 0, claude_output_tokens: usage.output_tokens || 0,\n           web_searches: searches, claude_cost_usd_estimate: Number(cost.toFixed(5)) },\n}}];"
+        "jsCode": "const c = $('Config').first().json;\nconst u = $json.usage || {};\nconst searches = (u.server_tool_use || {}).web_search_requests || 0;\nconst usd = (u.input_tokens || 0) / 1e6 * c.price_in_per_mtok + (u.output_tokens || 0) / 1e6 * c.price_out_per_mtok + searches * c.price_per_web_search;\nreturn [{ json: { kind: 'script', usd: Number(usd.toFixed(5)), topic: c.topic,\n  extra: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, web_searches: searches } } }];"
+      },
+      "name": "Script cost",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        990,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.renderer }}/ledger",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "name": "Log cost",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        460
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Config').first().json;\nconst prep = $('Prepare prompt').first().json;\nconst resp = $('Claude: script').first().json;\nconst usage = resp.usage || {};\nconst blocks = resp.content || [];\nconst cited = [];\nfor (const b of blocks) for (const ci of (b.citations || [])) if (ci.url) cited.push({ url: ci.url, title: ci.title || '' });\n// with web search the answer can be split over several text blocks: join them, take the outer JSON\nconst raw = blocks.filter(b => b.type === 'text').map(b => b.text).join('');\nconst i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}');\nlet d;\ntry { d = JSON.parse(raw.slice(i0, i1 + 1)); }\ncatch (e) { throw new Error('Claude ने valid JSON नहीं लौटाया (stop_reason=' + resp.stop_reason + '): ' + raw.slice(-200)); }\n\nconst searches = (usage.server_tool_use || {}).web_search_requests || 0;\nconst cost = (usage.input_tokens || 0) / 1e6 * c.price_in_per_mtok + (usage.output_tokens || 0) / 1e6 * c.price_out_per_mtok\n           + searches * c.price_per_web_search;\nif (cost > c.max_cost_per_reel_usd) throw new Error('Script cost estimate $' + cost.toFixed(4) + ' > limit');\n\nconst okChar = n => c.assets.characters.includes(n) ? `characters/${n}.png` : null;\nconst okBg = n => c.assets.backgrounds.includes(n) ? `backgrounds/${n}.png` : 'backgrounds/csc_office.png';\nconst okIcon = n => n && c.assets.icons.includes(n) ? `icons/${n}.png` : null;\nconst cut = (s, n) => (s == null || s === 'null') ? null : String(s).trim().slice(0, n) || null;\n\nconst scenes = (d.scenes || []).slice(0, 6).map((s, i) => ({\n  id: 's' + (i + 1),\n  tts_text: cut(s.tts_text, 220),\n  subtitle: cut(s.tts_text, 220),\n  headline: cut(s.headline, 40),\n  bubble: cut(s.bubble, 60) ? { text: cut(s.bubble, 60), side: s.bubble_side === 'right' ? 'right' : 'left', delay: 0.5 } : null,\n  characters: (s.characters || []).slice(0, 2).map(ch => ({\n    asset: okChar(ch.name), position: ['left', 'center', 'right'].includes(ch.position) ? ch.position : 'left',\n    enter: ['slide_left', 'slide_right', 'pop', 'fade', 'none'].includes(ch.enter) ? ch.enter : 'slide_left',\n  })).filter(ch => ch.asset),\n  background: okBg(s.background),\n  icon: okIcon(s.icon),\n  camera: { zoom_from: 1.0, zoom_to: i % 2 ? 1.0 : 1.07, pan_x: i % 2 ? -0.02 : 0 },\n})).filter(s => s.tts_text);\nif (scenes.length < 3) throw new Error('Script में 3 से कम scenes हैं');\nif (!scenes[0].characters.some(ch => ch.asset.includes('presenter')))\n  scenes[0].characters.unshift({ asset: 'characters/presenter.png', position: 'left', enter: 'slide_left' });\nscenes.push({ id: 'closing', tts_text: c.closing_line, subtitle: c.closing_line, headline: 'CK Online सेंटर, मैनपुर',\n  bubble: null, characters: [{ asset: 'characters/presenter_wave.png', position: 'center', enter: 'pop' }],\n  background: 'backgrounds/studio_blue.png', icon: null, tail_pad: 0.8, camera: { zoom_from: 1.0, zoom_to: 1.04 } });\n\n// money rule (owner's standing rule) - relaxed only when the owner's own facts talk about money\nconst banned = new RegExp(c.banned, 'i');\nif (!banned.test(c.owner_facts || '')) {\n  const texts = [d.title, d.caption, d.facebook_description, ...(d.hashtags || []),\n    ...scenes.flatMap(s => [s.tts_text, s.headline, s.bubble && s.bubble.text])].filter(Boolean);\n  const moneyHits = texts.filter(t => banned.test(t));\n  if (moneyHits.length) throw new Error('पैसे से जुड़ा शब्द मिला, draft रोका गया: ' + moneyHits.join(' | ').slice(0, 300));\n}\n\n// sources: owner facts count as confirmed; everything else must name a source (informational flag only)\nconst claims = (d.claims || []).map(cl => ({ ...cl, owner: String(cl.source || '').trim().toLowerCase() === 'owner' }));\nconst unsourced = claims.filter(cl => !cl.owner && !/^https?:\\/\\//i.test(String(cl.source || '')));\nconst seen = new Set();\nconst sources = [...(c.source_url ? [{ url: c.source_url, title: 'दिया गया link' }] : []), ...(d.sources || []), ...cited]\n  .filter(s => s && s.url && !seen.has(s.url) && seen.add(s.url))\n  .map(s => ({ url: s.url, title: s.title || '', official: /\\.(gov|nic)\\.in(\\/|$)/i.test(s.url), checked_at: new Date().toISOString() }));\nconst needs_review = unsourced.length > 0 || (d.uncertain || []).length > 0;\n\nreturn [{ json: {\n  title: cut(d.title, 80) || c.topic,\n  scenes, caption: d.caption || '', hashtags: d.hashtags || [], facebook_description: d.facebook_description || '',\n  owner_facts: c.owner_facts || '',\n  sources, claims, unverified_claims: unsourced, uncertain: d.uncertain || [], needs_review,\n  usage: { claude_input_tokens: usage.input_tokens || 0, claude_output_tokens: usage.output_tokens || 0,\n           web_searches: searches, claude_cost_usd_estimate: Number(cost.toFixed(5)) },\n}}];"
       },
       "name": "Validate script",
       "type": "n8n-nodes-base.code",
@@ -444,6 +516,32 @@
     },
     {
       "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.renderer }}/ledger",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: 'draft', usd: 0, topic: $('Config').first().json.topic, title: $json.title, job_id: $json.job_id, note: $json.status }) }}"
+      },
+      "name": "Log draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3630,
+        60
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
         "jsCode": "const d = $('Draft ready').first().json;\nconst lines = [];\nlines.push((d.status === 'NEEDS_REVIEW' ? '⚠️ ध्यान से जाँचें' : '✅ Draft तैयार') + ' — ' + d.title);\nlines.push('अवधि: ' + d.duration_s + ' सेकंड | web searches: ' + d.usage.web_searches + ' | Claude खर्च (अनुमान): $' + d.usage.claude_cost_usd_estimate);\nlines.push('');\nlines.push('📜 Script:');\nd.script.forEach((s, i) => lines.push((i + 1) + '. ' + s));\nif (d.owner_facts) { lines.push(''); lines.push('👤 आपकी दी हुई जानकारी (पक्की मानी गई):'); lines.push(d.owner_facts.slice(0, 500)); }\nlines.push('');\nlines.push('🔗 Sources:');\nd.sources.slice(0, 6).forEach(s => lines.push('• ' + (s.official ? '[सरकारी] ' : '') + s.url));\nif (d.unverified_claims.length) { lines.push('⚠️ बिना source के दावे:'); d.unverified_claims.forEach(c => lines.push('• ' + c.claim)); }\nif (d.uncertain.length) { lines.push('❓ पक्का नहीं / sources में टकराव:'); d.uncertain.forEach(u => lines.push('• ' + u)); }\nlines.push('');\nlines.push('📝 Caption: ' + d.caption);\nlines.push(d.hashtags.join(' '));\nreturn [{ json: { text: lines.join('\\n').slice(0, 3900), caption: (d.title + ' | ' + d.status).slice(0, 900) }, binary: $('Draft ready').first().binary }];"
       },
       "name": "Approval text",
@@ -493,13 +591,16 @@
               "fieldOptions": {
                 "values": [
                   {
-                    "option": "Approve"
+                    "option": "Approve – अभी publish"
                   },
                   {
-                    "option": "Reject"
+                    "option": "Approve – शाम 6 बजे publish"
                   },
                   {
                     "option": "Regenerate"
+                  },
+                  {
+                    "option": "Reject"
                   }
                 ]
               }
@@ -538,7 +639,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const r = $json.data || $json;\nconst pick = (...k) => { for (const x of k) if (r[x] !== undefined) return String(r[x]); return ''; };\nconst decision = pick('Decision', 'decision', 'फैसला').toLowerCase();\nconst note = pick('Note', 'note');\nconst cfg = $('Config').first().json;\nconst d = $('Draft ready').first().json;\nreturn [{ json: { decision, note, job_id: d.job_id, title: d.title,\n  topic: cfg.topic, source_url: cfg.source_url, owner_facts: cfg.owner_facts,\n  notes: [cfg.notes, note ? 'पिछले draft पर फीडबैक: ' + note : ''].filter(Boolean).join('\\n') } }];"
+        "jsCode": "const r = $json.data || $json;\nconst pick = (...k) => { for (const x of k) if (r[x] !== undefined) return String(r[x]); return ''; };\nconst raw = pick('Decision', 'decision', 'फैसला').toLowerCase();\nconst decision = raw.startsWith('approve') ? 'approve' : raw.startsWith('regen') ? 'regenerate' : 'reject';\nconst when = raw.includes('6') ? '18' : 'now';\nconst note = pick('Note', 'note');\nconst cfg = $('Config').first().json;\nconst d = $('Draft ready').first().json;\nreturn [{ json: { decision, when, note, job_id: d.job_id, title: d.title,\n  caption: d.caption, hashtags: d.hashtags, facebook_description: d.facebook_description,\n  topic: cfg.topic, source_url: cfg.source_url, owner_facts: cfg.owner_facts,\n  notes: [cfg.notes, note ? 'पिछले draft पर फीडबैक: ' + note : ''].filter(Boolean).join('\\n') } }];"
       },
       "name": "Decision",
       "type": "n8n-nodes-base.code",
@@ -581,8 +682,27 @@
     },
     {
       "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.publish_workflow_id }}",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "name": "Publish reel",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        4840,
+        100
+      ]
+    },
+    {
+      "parameters": {
         "chatId": "={{ $('Config').first().json.telegram_chat_id }}",
-        "text": "=✅ Approved: {{ $json.title }} (job {{ $json.job_id }}). Publishing setup होने के बाद यह अपने-आप schedule होगी.",
+        "text": "={{ '✅ Approved: ' + $('Decision').first().json.title + ($('Decision').first().json.when === 'now' ? '\nअभी publish हो रही है, link थोड़ी देर में आएगा।' : '\nशाम 6 बजे publish होगी।') }}",
         "additionalFields": {
           "appendAttribution": false
         }
@@ -591,7 +711,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        4840,
+        5060,
         100
       ],
       "credentials": {
@@ -690,6 +810,28 @@
       "main": [
         [
           {
+            "node": "Spend so far",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Spend so far": {
+      "main": [
+        [
+          {
+            "node": "Budget OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Budget OK?": {
+      "main": [
+        [
+          {
             "node": "Fetch official page",
             "type": "main",
             "index": 0
@@ -720,6 +862,28 @@
       ]
     },
     "Claude: script": {
+      "main": [
+        [
+          {
+            "node": "Script cost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Script cost": {
+      "main": [
+        [
+          {
+            "node": "Log cost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log cost": {
       "main": [
         [
           {
@@ -891,6 +1055,17 @@
       "main": [
         [
           {
+            "node": "Log draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log draft": {
+      "main": [
+        [
+          {
             "node": "Approval text",
             "type": "main",
             "index": 0
@@ -942,11 +1117,22 @@
         ]
       ]
     },
-    "Approved?": {
+    "Publish reel": {
       "main": [
         [
           {
             "node": "Telegram: approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Publish reel",
             "type": "main",
             "index": 0
           }
@@ -981,7 +1167,8 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "saveManualExecutions": true
+    "saveManualExecutions": true,
+    "timezone": "Asia/Kolkata"
   },
   "pinData": {}
 }

@@ -1,0 +1,814 @@
+{
+  "name": "CK Reel – Publish (Instagram + Facebook)",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "name": "Approved reel",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const i = $json;\nconst now = new Date(Date.now() + 5.5 * 3600e3);           // IST clock\nlet wait = 0;\nif (/^\\d{1,2}$/.test(String(i.when || ''))) {               // publish at HH:00 IST\n  const h = Number(i.when); const t = new Date(now); t.setUTCHours(h, 0, 0, 0);\n  if (t <= now) t.setUTCDate(t.getUTCDate() + 1);\n  wait = Math.round((t - now) / 1000);\n}\nconst tags = (i.hashtags || []).slice(0, 25).join(' ');\nconst caption = [i.caption || i.title || '', tags].filter(Boolean).join('\\n\\n').slice(0, 2150);\nreturn [{ json: {\n  job_id: i.job_id, title: i.title || '', caption,\n  fb_description: [i.facebook_description || i.caption || i.title || '', tags].filter(Boolean).join('\\n\\n').slice(0, 2150),\n  wait_seconds: wait,\n  // ---- editable settings ----\n  graph: 'https://graph.facebook.com/v26.0',\n  page_id: '',                 // खाली = Meta token से जुड़ा पहला Page\n  publish_instagram: true,\n  publish_facebook: true,\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n}}];"
+      },
+      "name": "Publish config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "Scheduled?",
+              "leftValue": "={{ $json.wait_seconds > 0 ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Scheduled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ $json.wait_seconds }}",
+        "unit": "seconds"
+      },
+      "name": "Wait till slot",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "webhookId": "ck-reel-publish-slot"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Publish config').first().json.graph }}/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "Meta pages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Meta (CK Online)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Publish config').first().json;\nconst pages = $json.data || [];\nif (!pages.length) throw new Error('Meta token से कोई Facebook Page नहीं मिला। System user को Page assign करें।');\nconst p = c.page_id ? pages.find(x => x.id === c.page_id) : pages[0];\nif (!p) throw new Error('Page ' + c.page_id + ' token से जुड़ा नहीं है');\nconst ig = p.instagram_business_account && p.instagram_business_account.id;\nif (c.publish_instagram && !ig) throw new Error('Page \"' + p.name + '\" से कोई Instagram professional account जुड़ा नहीं है');\nreturn [{ json: { page_id: p.id, page_name: p.name, page_token: p.access_token, ig_id: ig || '',\n  ig_username: (p.instagram_business_account || {}).username || '' } }];"
+      },
+      "name": "Pick page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Publish config').first().json.renderer }}/jobs/{{ $('Publish config').first().json.job_id }}/files/reel.mp4",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "reel"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "Download reel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "Instagram_on?",
+              "leftValue": "={{ $('Publish config').first().json.publish_instagram }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Instagram on?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Publish config').first().json.graph }}/{{ $('Pick page').first().json.ig_id }}/media",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ media_type: 'REELS', upload_type: 'resumable', share_to_feed: true, caption: $('Publish config').first().json.caption, access_token: $('Pick page').first().json.page_token }) }}"
+      },
+      "name": "IG: container",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// carry the downloaded reel + its byte size along with the API response\nconst bin = $('Download reel').first().binary;\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'reel');\nreturn [{ json: { ...$json, file_size: buf.length }, binary: bin }];"
+      },
+      "name": "IG: attach video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.uri }}",
+        "options": {
+          "timeout": 300000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=OAuth {{ $('Pick page').first().json.page_token }}"
+            },
+            {
+              "name": "offset",
+              "value": "0"
+            },
+            {
+              "name": "file_size",
+              "value": "={{ $json.file_size }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "reel"
+      },
+      "name": "IG: upload",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 15,
+        "unit": "seconds"
+      },
+      "name": "IG: wait 15s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        200
+      ],
+      "webhookId": "ck-reel-ig-wait"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Publish config').first().json.graph }}/{{ $('IG: container').first().json.id }}?fields=status_code,status&access_token={{ $('Pick page').first().json.page_token }}",
+        "options": {}
+      },
+      "name": "IG: status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const s = $json.status_code;\nif (s === 'ERROR' || s === 'EXPIRED') throw new Error('Instagram processing failed: ' + ($json.status || s));\nif (s !== 'FINISHED' && $runIndex >= 40) throw new Error('Instagram processing 10 मिनट में पूरा नहीं हुआ');\nreturn [{ json: { ready: s === 'FINISHED' ? 'yes' : 'no', status_code: s } }];"
+      },
+      "name": "IG: ready?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "IG:_finished?",
+              "leftValue": "={{ $json.ready }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "IG: finished?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Publish config').first().json.graph }}/{{ $('Pick page').first().json.ig_id }}/media_publish",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ creation_id: $('IG: container').first().json.id, access_token: $('Pick page').first().json.page_token }) }}"
+      },
+      "name": "IG: publish",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Publish config').first().json.graph }}/{{ $json.id }}?fields=permalink&access_token={{ $('Pick page').first().json.page_token }}",
+        "options": {}
+      },
+      "name": "IG: permalink",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        100
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "Facebook_on?",
+              "leftValue": "={{ $('Publish config').first().json.publish_facebook }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Facebook on?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Publish config').first().json.graph }}/{{ $('Pick page').first().json.page_id }}/video_reels",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ upload_phase: 'start', access_token: $('Pick page').first().json.page_token }) }}"
+      },
+      "name": "FB: start",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// carry the downloaded reel + its byte size along with the API response\nconst bin = $('Download reel').first().binary;\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'reel');\nreturn [{ json: { ...$json, file_size: buf.length }, binary: bin }];"
+      },
+      "name": "FB: attach video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4180,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.upload_url }}",
+        "options": {
+          "timeout": 300000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=OAuth {{ $('Pick page').first().json.page_token }}"
+            },
+            {
+              "name": "offset",
+              "value": "0"
+            },
+            {
+              "name": "file_size",
+              "value": "={{ $json.file_size }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "reel"
+      },
+      "name": "FB: upload",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4400,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Publish config').first().json.graph }}/{{ $('Pick page').first().json.page_id }}/video_reels",
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ upload_phase: 'finish', video_state: 'PUBLISHED', video_id: $('FB: start').first().json.video_id, description: $('Publish config').first().json.fb_description, access_token: $('Pick page').first().json.page_token }) }}"
+      },
+      "name": "FB: finish",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4620,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Publish config').first().json, p = $('Pick page').first().json;\nconst get = (n, f) => { try { return f($(n).first().json); } catch (e) { return null; } };\nconst ig = get('IG: permalink', j => j.permalink);\nconst fbId = get('FB: start', j => j.video_id);\nconst fbOk = get('FB: finish', j => j.success);\nconst lines = ['📣 Publish: ' + c.title];\nif (c.publish_instagram) lines.push('Instagram: ' + (ig || 'हो गया'));\nif (c.publish_facebook) lines.push('Facebook: ' + (fbOk ? 'https://www.facebook.com/reel/' + fbId : 'पता नहीं'));\nreturn [{ json: { text: lines.join('\\n'),\n  ledger: { kind: 'published', usd: 0, title: c.title, job_id: c.job_id,\n            extra: { instagram: ig, facebook_video_id: fbId, page: p.page_name } } } }];"
+      },
+      "name": "Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4840,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Publish config').first().json.renderer }}/ledger",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ledger) }}"
+      },
+      "name": "Log publish",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5060,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Publish config').first().json.telegram_chat_id }}",
+        "text": "={{ $('Report').first().json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Telegram: published",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5280,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Approved reel": {
+      "main": [
+        [
+          {
+            "node": "Publish config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish config": {
+      "main": [
+        [
+          {
+            "node": "Scheduled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scheduled?": {
+      "main": [
+        [
+          {
+            "node": "Wait till slot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Meta pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait till slot": {
+      "main": [
+        [
+          {
+            "node": "Meta pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta pages": {
+      "main": [
+        [
+          {
+            "node": "Pick page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick page": {
+      "main": [
+        [
+          {
+            "node": "Download reel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download reel": {
+      "main": [
+        [
+          {
+            "node": "Instagram on?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram on?": {
+      "main": [
+        [
+          {
+            "node": "IG: container",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Facebook on?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: container": {
+      "main": [
+        [
+          {
+            "node": "IG: attach video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: attach video": {
+      "main": [
+        [
+          {
+            "node": "IG: upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: upload": {
+      "main": [
+        [
+          {
+            "node": "IG: wait 15s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: wait 15s": {
+      "main": [
+        [
+          {
+            "node": "IG: status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: status": {
+      "main": [
+        [
+          {
+            "node": "IG: ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: ready?": {
+      "main": [
+        [
+          {
+            "node": "IG: finished?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: finished?": {
+      "main": [
+        [
+          {
+            "node": "IG: publish",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IG: wait 15s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: publish": {
+      "main": [
+        [
+          {
+            "node": "IG: permalink",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: permalink": {
+      "main": [
+        [
+          {
+            "node": "Facebook on?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Facebook on?": {
+      "main": [
+        [
+          {
+            "node": "FB: start",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FB: start": {
+      "main": [
+        [
+          {
+            "node": "FB: attach video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FB: attach video": {
+      "main": [
+        [
+          {
+            "node": "FB: upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FB: upload": {
+      "main": [
+        [
+          {
+            "node": "FB: finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FB: finish": {
+      "main": [
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report": {
+      "main": [
+        [
+          {
+            "node": "Log publish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log publish": {
+      "main": [
+        [
+          {
+            "node": "Telegram: published",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {}
+}

@@ -6,7 +6,11 @@ asset whitelist, cost cap) -> Gemini TTS per scene -> upload audio to renderer -
 job -> poll -> download reel.mp4.  Approval + publishing are separate workflows.
 """
 import json
+import os
 from pathlib import Path
+
+PUB_WF = os.environ.get("PUB_WF", "")
+ERR_WF = os.environ.get("ERR_WF", "")
 
 CFG = r"""
 const f = $json;
@@ -21,6 +25,7 @@ return [{ json: {
   price_in_per_mtok: 0.10,   // USD, Haiku 5.5, prompts up to 100k tokens (estimate only)
   price_out_per_mtok: 0.50,
   max_cost_per_reel_usd: 0.15,
+  monthly_budget_usd: 5,        // Claude का महीने का अधिकतम खर्च (scripts + topic ideas)
   web_search_max_uses: 4,
   price_per_web_search: 0.01,   // USD ($10 per 1,000 searches)
   tts_url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',
@@ -28,6 +33,7 @@ return [{ json: {
   tts_style: 'Read this aloud in Hindi with a warm, clear, friendly presenter voice at a natural pace:',
   renderer: 'http://ck-renderer:8000',
   telegram_chat_id: '8603561676',
+  publish_workflow_id: '__PUB_WF__',
   preset: '1080p',
   official_domains: ['.gov.in', '.nic.in'],
   closing_line: 'ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर, मैनपुर से जुड़े रहें।',
@@ -87,8 +93,9 @@ return [{ json: {
 VALIDATE = r"""
 const c = $('Config').first().json;
 const prep = $('Prepare prompt').first().json;
-const usage = $json.usage || {};
-const blocks = $json.content || [];
+const resp = $('Claude: script').first().json;
+const usage = resp.usage || {};
+const blocks = resp.content || [];
 const cited = [];
 for (const b of blocks) for (const ci of (b.citations || [])) if (ci.url) cited.push({ url: ci.url, title: ci.title || '' });
 // with web search the answer can be split over several text blocks: join them, take the outer JSON
@@ -96,7 +103,7 @@ const raw = blocks.filter(b => b.type === 'text').map(b => b.text).join('');
 const i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}');
 let d;
 try { d = JSON.parse(raw.slice(i0, i1 + 1)); }
-catch (e) { throw new Error('Claude ने valid JSON नहीं लौटाया (stop_reason=' + $json.stop_reason + '): ' + raw.slice(-200)); }
+catch (e) { throw new Error('Claude ने valid JSON नहीं लौटाया (stop_reason=' + resp.stop_reason + '): ' + raw.slice(-200)); }
 
 const searches = (usage.server_tool_use || {}).web_search_requests || 0;
 const cost = (usage.input_tokens || 0) / 1e6 * c.price_in_per_mtok + (usage.output_tokens || 0) / 1e6 * c.price_out_per_mtok
@@ -238,13 +245,32 @@ return [{ json: { text: lines.join('\n').slice(0, 3900), caption: (d.title + ' |
 DECISION = r"""
 const r = $json.data || $json;
 const pick = (...k) => { for (const x of k) if (r[x] !== undefined) return String(r[x]); return ''; };
-const decision = pick('Decision', 'decision', 'फैसला').toLowerCase();
+const raw = pick('Decision', 'decision', 'फैसला').toLowerCase();
+const decision = raw.startsWith('approve') ? 'approve' : raw.startsWith('regen') ? 'regenerate' : 'reject';
+const when = raw.includes('6') ? '18' : 'now';
 const note = pick('Note', 'note');
 const cfg = $('Config').first().json;
 const d = $('Draft ready').first().json;
-return [{ json: { decision, note, job_id: d.job_id, title: d.title,
+return [{ json: { decision, when, note, job_id: d.job_id, title: d.title,
+  caption: d.caption, hashtags: d.hashtags, facebook_description: d.facebook_description,
   topic: cfg.topic, source_url: cfg.source_url, owner_facts: cfg.owner_facts,
   notes: [cfg.notes, note ? 'पिछले draft पर फीडबैक: ' + note : ''].filter(Boolean).join('\n') } }];
+"""
+
+BUDGET_OK = r"""
+const c = $('Config').first().json;
+if ($json.usd_total >= c.monthly_budget_usd)
+  throw new Error('इस महीने का Claude budget ($' + c.monthly_budget_usd + ') पूरा हो गया: $' + $json.usd_total + '. Config में monthly_budget_usd बढ़ाएँ।');
+return [{ json: { ...c, month_spend_usd: $json.usd_total } }];
+"""
+
+COST = r"""
+const c = $('Config').first().json;
+const u = $json.usage || {};
+const searches = (u.server_tool_use || {}).web_search_requests || 0;
+const usd = (u.input_tokens || 0) / 1e6 * c.price_in_per_mtok + (u.output_tokens || 0) / 1e6 * c.price_out_per_mtok + searches * c.price_per_web_search;
+return [{ json: { kind: 'script', usd: Number(usd.toFixed(5)), topic: c.topic,
+  extra: { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, web_searches: searches } } }];
 """
 
 R = "={{ $('Config').first().json.renderer }}"
@@ -304,7 +330,9 @@ nodes = [
         "options": {"respondWithOptions": {"values": {"formSubmittedText": "Reel बनना शुरू हो गया। 3-6 मिनट में approval के लिए तैयार होगी।"}}},
     }, webhookId="ck-reel-new-topic"),
     code("Config", [220, 300], CFG),
-    http("Fetch official page", [440, 300], "GET", "={{ $json.source_url || 'https://example.invalid/' }}",
+    http("Spend so far", [330, 460], "GET", R + "/ledger/summary", auth="header", cred=RCRED),
+    code("Budget OK?", [440, 460], BUDGET_OK),
+    http("Fetch official page", [440, 300], "GET", "={{ $('Config').first().json.source_url || 'https://example.invalid/' }}",
          headers={"User-Agent": "Mozilla/5.0 (CK Online reel bot)"},
          options={"timeout": 30000, "response": {"response": {"responseFormat": "text", "outputPropertyName": "html"}}},
          retryOnFail=False, onError="continueRegularOutput", alwaysOutputData=True),
@@ -314,6 +342,9 @@ nodes = [
          headers={"anthropic-version": "2023-06-01"},
          body="={{ JSON.stringify($json.request) }}", options={"timeout": 120000},
          retryOnFail=True, maxTries=2, waitBetweenTries=5000),
+    code("Script cost", [990, 460], COST),
+    http("Log cost", [1100, 460], "POST", R + "/ledger", auth="header", cred=RCRED,
+         body="={{ JSON.stringify($json) }}", onError="continueRegularOutput"),
     code("Validate script", [1100, 300], VALIDATE),
     code("Split scenes", [1320, 300], SPLIT),
     http("Gemini TTS", [1540, 300], "POST", "={{ $('Config').first().json.tts_url }}",
@@ -339,7 +370,8 @@ nodes = [
          {"errorMessage": "={{ 'Render failed: ' + ($json.error || $json.status) }}"}),
 ]
 
-chain = ["नया Reel topic", "Config", "Fetch official page", "Prepare prompt", "Claude: script", "Validate script",
+chain = ["नया Reel topic", "Config", "Spend so far", "Budget OK?", "Fetch official page", "Prepare prompt",
+         "Claude: script", "Script cost", "Log cost", "Validate script",
          "Split scenes", "Gemini TTS", "Prepare upload", "Upload audio", "Build storyboard", "Start render",
          "Wait 20s", "Check job", "Done?"]
 conn = {}
@@ -356,6 +388,9 @@ TG = {"telegramApi": {"id": "", "name": "CK Reel Bot"}}
 CHAT = "={{ $('Config').first().json.telegram_chat_id }}"
 nodes += [
     node("Called again (regenerate)", "n8n-nodes-base.executeWorkflowTrigger", 1.1, [0, 520], {"inputSource": "passthrough"}),
+    http("Log draft", [3630, 60], "POST", R + "/ledger", auth="header", cred=RCRED,
+         body="={{ JSON.stringify({ kind: 'draft', usd: 0, topic: $('Config').first().json.topic, title: $json.title, job_id: $json.job_id, note: $json.status }) }}",
+         onError="continueRegularOutput"),
     code("Approval text", [3740, 200], APPROVAL_TEXT),
     node("Telegram: video", "n8n-nodes-base.telegram", 1.2, [3960, 200], {
         "operation": "sendVideo", "chatId": CHAT, "binaryData": True, "binaryPropertyName": "reel",
@@ -366,14 +401,18 @@ nodes += [
         "responseType": "customForm",
         "formFields": {"values": [
             {"fieldLabel": "Decision", "fieldType": "dropdown", "requiredField": True,
-             "fieldOptions": {"values": [{"option": "Approve"}, {"option": "Reject"}, {"option": "Regenerate"}]}},
+             "fieldOptions": {"values": [{"option": "Approve – अभी publish"}, {"option": "Approve – शाम 6 बजे publish"},
+                                         {"option": "Regenerate"}, {"option": "Reject"}]}},
             {"fieldLabel": "Note", "fieldType": "textarea", "placeholder": "Regenerate के लिए: क्या बदलना है?"}]},
         "options": {"limitWaitTime": {"values": {"limitType": "afterTimeInterval", "resumeAmount": 2, "resumeUnit": "days"}}}},
         credentials=TG, webhookId="ck-reel-approval"),
     code("Decision", [4400, 200], DECISION),
     if_node("Approved?", [4620, 200], "={{ $json.decision }}", "equals", "approve"),
-    node("Telegram: approved", "n8n-nodes-base.telegram", 1.2, [4840, 100], {
-        "chatId": CHAT, "text": "=✅ Approved: {{ $json.title }} (job {{ $json.job_id }}). Publishing setup होने के बाद यह अपने-आप schedule होगी.",
+    node("Publish reel", "n8n-nodes-base.executeWorkflow", 1.2, [4840, 100], {
+        "workflowId": {"__rl": True, "value": "={{ $('Config').first().json.publish_workflow_id }}", "mode": "id"},
+        "options": {"waitForSubWorkflow": False}}),
+    node("Telegram: approved", "n8n-nodes-base.telegram", 1.2, [5060, 100], {
+        "chatId": CHAT, "text": "={{ '✅ Approved: ' + $('Decision').first().json.title + ($('Decision').first().json.when === 'now' ? '\nअभी publish हो रही है, link थोड़ी देर में आएगा।' : '\nशाम 6 बजे publish होगी।') }}",
         "additionalFields": {"appendAttribution": False}}, credentials=TG),
     if_node("Regenerate?", [4840, 320], "={{ $json.decision }}", "equals", "regenerate"),
     node("Regenerate draft", "n8n-nodes-base.executeWorkflow", 1.2, [5060, 260], {
@@ -384,18 +423,24 @@ nodes += [
         "additionalFields": {"appendAttribution": False}}, credentials=TG),
 ]
 conn["Called again (regenerate)"] = {"main": [[{"node": "Config", "type": "main", "index": 0}]]}
-conn["Draft ready"] = {"main": [[{"node": "Approval text", "type": "main", "index": 0}]]}
+conn["Draft ready"] = {"main": [[{"node": "Log draft", "type": "main", "index": 0}]]}
+conn["Log draft"] = {"main": [[{"node": "Approval text", "type": "main", "index": 0}]]}
 conn["Approval text"] = {"main": [[{"node": "Telegram: video", "type": "main", "index": 0}]]}
 conn["Telegram: video"] = {"main": [[{"node": "Telegram: approve?", "type": "main", "index": 0}]]}
 conn["Telegram: approve?"] = {"main": [[{"node": "Decision", "type": "main", "index": 0}]]}
 conn["Decision"] = {"main": [[{"node": "Approved?", "type": "main", "index": 0}]]}
-conn["Approved?"] = {"main": [[{"node": "Telegram: approved", "type": "main", "index": 0}],
+conn["Publish reel"] = {"main": [[{"node": "Telegram: approved", "type": "main", "index": 0}]]}
+conn["Approved?"] = {"main": [[{"node": "Publish reel", "type": "main", "index": 0}],
                               [{"node": "Regenerate?", "type": "main", "index": 0}]]}
 conn["Regenerate?"] = {"main": [[{"node": "Regenerate draft", "type": "main", "index": 0}],
                                 [{"node": "Telegram: rejected", "type": "main", "index": 0}]]}
 
 wf = {"name": "CK Reel – Generate (topic → reel)", "nodes": nodes, "connections": conn,
-      "settings": {"executionOrder": "v1", "saveManualExecutions": True}, "pinData": {}}
+      "settings": {"executionOrder": "v1", "saveManualExecutions": True, "timezone": "Asia/Kolkata",
+                   **({"errorWorkflow": ERR_WF} if ERR_WF else {})}, "pinData": {}}
+for n in nodes:
+    if n["name"] == "Config":
+        n["parameters"]["jsCode"] = n["parameters"]["jsCode"].replace("__PUB_WF__", PUB_WF)
 out = Path(__file__).parent / "workflows" / "ck_reel_generate.json"
 out.parent.mkdir(exist_ok=True)
 out.write_text(json.dumps(wf, ensure_ascii=False, indent=2), encoding="utf-8")

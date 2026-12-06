@@ -7,10 +7,16 @@ GET  /jobs/{id}        status + progress + result
 POST /jobs/{id}/cancel
 GET  /jobs/{id}/files/{name}   reel.mp4 | thumbnail.jpg | subtitles.srt | meta.json
 GET  /assets           list of library assets (characters, backgrounds, icons, music)
+POST /ledger           {"kind": "script|topics|tts|draft|published|rejected", "usd": 0.02, ...} -> append
+GET  /ledger/summary   ?month=YYYY-MM  spend + counts for the month, recent topics (for de-duplication)
+GET  /stats            disk usage of the data volume, job counts
 """
 from __future__ import annotations
 
 import base64
+import json
+import threading
+from datetime import datetime, timedelta, timezone
 import binascii
 import hmac
 import re
@@ -131,3 +137,97 @@ def list_assets() -> dict:
         d = settings.assets_dir / kind
         out[kind] = sorted(f"{kind}/{p.name}" for p in d.glob("*") if p.is_file()) if d.exists() else []
     return out
+
+
+# ---------------------------------------------------------------- ledger (spend + history)
+IST = timezone(timedelta(hours=5, minutes=30))
+_ledger_lock = threading.Lock()
+
+
+class LedgerEntry(BaseModel):
+    kind: str = Field(..., pattern=r"^[a-z_]{2,20}$")
+    usd: float = Field(0.0, ge=0, le=100)
+    topic: str | None = Field(None, max_length=300)
+    title: str | None = Field(None, max_length=300)
+    job_id: str | None = Field(None, max_length=40)
+    note: str | None = Field(None, max_length=2000)
+    extra: dict | None = None
+
+
+def _ledger_path():
+    return settings.data_dir / "ledger.jsonl"
+
+
+@app.post("/ledger", dependencies=[Depends(auth)])
+def ledger_add(entry: LedgerEntry) -> dict:
+    rec = entry.model_dump(exclude_none=True)
+    rec["ts"] = datetime.now(IST).isoformat(timespec="seconds")
+    line = json.dumps(rec, ensure_ascii=False)
+    if len(line) > 20000:
+        raise HTTPException(413, "entry too large")
+    with _ledger_lock, _ledger_path().open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+    return {"ok": True, "ts": rec["ts"]}
+
+
+def _read_ledger() -> list[dict]:
+    p = _ledger_path()
+    if not p.exists():
+        return []
+    out = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+@app.get("/ledger/summary", dependencies=[Depends(auth)])
+def ledger_summary(month: str | None = None) -> dict:
+    if month is not None and not re.fullmatch(r"\d{4}-\d{2}", month):
+        raise HTTPException(400, "month must be YYYY-MM")
+    now = datetime.now(IST)
+    month = month or now.strftime("%Y-%m")
+    today = now.strftime("%Y-%m-%d")
+    rows = _read_ledger()
+    in_month = [r for r in rows if str(r.get("ts", "")).startswith(month)]
+    counts: dict[str, int] = {}
+    usd_by_kind: dict[str, float] = {}
+    for r in in_month:
+        k = r.get("kind", "?")
+        counts[k] = counts.get(k, 0) + 1
+        usd_by_kind[k] = round(usd_by_kind.get(k, 0.0) + float(r.get("usd", 0)), 5)
+    topics, seen = [], set()
+    for r in reversed(rows):
+        t = (r.get("topic") or r.get("title") or "").strip()
+        if r.get("kind") in ("draft", "published", "topic_pick") and t and t not in seen:
+            seen.add(t)
+            topics.append(t)
+        if len(topics) >= 60:
+            break
+    return {
+        "month": month,
+        "usd_total": round(sum(float(r.get("usd", 0)) for r in in_month), 5),
+        "usd_today": round(sum(float(r.get("usd", 0)) for r in rows if str(r.get("ts", "")).startswith(today)), 5),
+        "usd_by_kind": usd_by_kind,
+        "counts": counts,
+        "recent_topics": topics,
+        "last": rows[-10:],
+    }
+
+
+@app.get("/stats", dependencies=[Depends(auth)])
+def stats() -> dict:
+    du = shutil.disk_usage(settings.data_dir)
+
+    def size(p):
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.exists() else 0
+
+    jobs = [d for d in settings.outputs_dir.iterdir() if d.is_dir()] if settings.outputs_dir.exists() else []
+    return {
+        "disk_total_gb": round(du.total / 1e9, 2), "disk_free_gb": round(du.free / 1e9, 2),
+        "disk_used_pct": round(100 * (du.total - du.free) / du.total, 1),
+        "outputs_mb": round(size(settings.outputs_dir) / 1e6, 1), "uploads_mb": round(size(settings.uploads_dir) / 1e6, 1),
+        "jobs_kept": len(jobs), "queue": manager.queue_length(), "retention_days": settings.retention_days,
+    }
