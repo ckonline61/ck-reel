@@ -1,0 +1,127 @@
+{
+  "name": "CK Reel – Reel link (for Meta)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "ck-reel-file",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Reel link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "ck-reel-file"
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $json.query || {};\nif (q.k !== '__SET_FILE_KEY__' || !/^[a-f0-9]{12}$/.test(String(q.job || ''))) throw new Error('forbidden');\nreturn [{ json: { job: q.job } }];"
+      },
+      "name": "Check key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://ck-renderer:8000/jobs/{{ $json.job }}/files/reel.mp4",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "Get reel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "CK Renderer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "binary",
+        "inputDataFieldName": "data",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "video/mp4"
+              }
+            ]
+          }
+        }
+      },
+      "name": "Send video",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Reel link": {
+      "main": [
+        [
+          {
+            "node": "Check key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check key": {
+      "main": [
+        [
+          {
+            "node": "Get reel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get reel": {
+      "main": [
+        [
+          {
+            "node": "Send video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "CzAzBiM9xFjnsVX2"
+  },
+  "pinData": {}
+}

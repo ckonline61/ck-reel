@@ -16,6 +16,8 @@ PUB_WF = os.environ.get("PUB_WF", "")
 GEN_WF = os.environ.get("GEN_WF", "")
 CHAT_ID = "8603561676"
 RENDERER = "http://ck-renderer:8000"
+FILE_KEY = os.environ.get("FILE_KEY", "__SET_FILE_KEY__")  # secret for the public reel link (not committed)
+PUBLIC = "https://ckreel.ckonline.cloud"
 BUDGET = 5  # USD per month for Claude (scripts + topic ideas + web search)
 
 # ------------------------------------------------------------------ errors
@@ -59,8 +61,11 @@ return [{ json: {
   publish_facebook: true,
   renderer: 'http://ck-renderer:8000',
   telegram_chat_id: '8603561676',
+  video_url: '__PUBLIC__/webhook/ck-reel-file?job=' + i.job_id + '&k=__FILE_KEY__',
 }}];
 """
+
+PCFG = PCFG.replace("__PUBLIC__", PUBLIC).replace("__FILE_KEY__", FILE_KEY)
 
 PICK_PAGE = r"""
 const c = $('Publish config').first().json;
@@ -138,22 +143,13 @@ nodes = [
          G + "/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}",
          auth="header", cred=META),
     code("Pick page", [1100, 300], PICK_PAGE),
-    http("Download reel", [1320, 300], "GET",
-         "={{ $('Publish config').first().json.renderer }}/jobs/{{ $('Publish config').first().json.job_id }}/files/reel.mp4",
-         auth="header", cred=RCRED,
-         options={"response": {"response": {"responseFormat": "file", "outputPropertyName": "reel"}}}),
-    code("Reel size", [1430, 420], REEL_SIZE),
     if_node("Instagram on?", [1540, 300], "={{ $('Publish config').first().json.publish_instagram }}", "equals", "true"),
     # --- Instagram: container -> upload -> wait FINISHED -> publish
     # Instagram steps all use the system-user token (Meta credential, "OAuth <token>")
     http("IG: container", [1760, 200], "POST", G + "/{{ $('Pick page').first().json.ig_id }}/media",
          auth="header", cred=META,
-         body="={{ JSON.stringify({ media_type: 'REELS', upload_type: 'resumable', share_to_feed: true, "
+         body="={{ JSON.stringify({ media_type: 'REELS', video_url: $('Publish config').first().json.video_url, share_to_feed: true, "
               "caption: $('Publish config').first().json.caption }) }}"),
-    code("IG: attach video", [1980, 200], ATTACH),
-    # Instagram rupload wants the user/system-user token (the Meta credential), not the Page token
-    http("IG: upload", [2200, 200], "POST", "={{ $json.uri }}", binary_field="reel", auth="header", cred=META,
-         headers={"offset": "0", "file_size": "={{ $json.file_size }}"}, options={"timeout": 300000}),
     node("IG: wait 15s", "n8n-nodes-base.wait", 1.1, [2420, 200], {"resume": "timeInterval", "amount": 15, "unit": "seconds"},
          webhookId="ck-reel-ig-wait"),
     http("IG: status", [2640, 200], "GET",
@@ -169,8 +165,9 @@ nodes = [
     if_node("Facebook on?", [3740, 300], "={{ $('Publish config').first().json.publish_facebook }}", "equals", "true"),
     http("FB: start", [3960, 200], "POST", G + "/{{ $('Pick page').first().json.page_id }}/video_reels",
          body="={{ JSON.stringify({ upload_phase: 'start', access_token: " + PT + " }) }}"),
-    code("FB: attach video", [4180, 200], ATTACH),
-    code("FB: upload", [4400, 200], UPLOAD),
+    http("FB: upload", [4400, 200], "POST", "={{ $json.upload_url }}",
+         headers={"Authorization": "=OAuth {{ " + PT + " }}", "file_url": "={{ $('Publish config').first().json.video_url }}"},
+         options={"timeout": 300000}),
     http("FB: finish", [4620, 200], "POST", G + "/{{ $('Pick page').first().json.page_id }}/video_reels",
          body="={{ JSON.stringify({ upload_phase: 'finish', video_state: 'PUBLISHED', video_id: $('FB: start').first().json.video_id, "
               "description: $('Publish config').first().json.fb_description, access_token: " + PT + " }) }}"),
@@ -185,14 +182,35 @@ link(conn, "Approved reel", ["Publish config"])
 link(conn, "Publish config", ["Scheduled?"])
 link(conn, "Scheduled?", ["Wait till slot"], ["Meta pages"])
 link(conn, "Wait till slot", ["Meta pages"])
-chain(conn, ["Meta pages", "Pick page", "Download reel", "Reel size", "Instagram on?"])
+chain(conn, ["Meta pages", "Pick page", "Instagram on?"])
 link(conn, "Instagram on?", ["IG: container"], ["Facebook on?"])
-chain(conn, ["IG: container", "IG: attach video", "IG: upload", "IG: wait 15s", "IG: status", "IG: ready?", "IG: finished?"])
+chain(conn, ["IG: container", "IG: wait 15s", "IG: status", "IG: ready?", "IG: finished?"])
 link(conn, "IG: finished?", ["IG: publish"], ["IG: wait 15s"])
 chain(conn, ["IG: publish", "IG: permalink", "Facebook on?"])
 link(conn, "Facebook on?", ["FB: start"], ["Report"])
-chain(conn, ["FB: start", "FB: attach video", "FB: upload", "FB: finish", "Report", "Log publish", "Telegram: published"])
+chain(conn, ["FB: start", "FB: upload", "FB: finish", "Report", "Log publish", "Telegram: published"])
 save("CK Reel – Publish (Instagram + Facebook)", nodes, conn, "ck_reel_publish.json", ERR_WF)
+
+# ------------------------------------------------------------------ public reel link for Meta
+FILECHECK = r"""
+const q = $json.query || {};
+if (q.k !== '__FILE_KEY__' || !/^[a-f0-9]{12}$/.test(String(q.job || ''))) throw new Error('forbidden');
+return [{ json: { job: q.job } }];
+""".replace("__FILE_KEY__", FILE_KEY)
+nodes = [
+    node("Reel link", "n8n-nodes-base.webhook", 2, [0, 300],
+         {"httpMethod": "GET", "path": "ck-reel-file", "responseMode": "responseNode", "options": {}},
+         webhookId="ck-reel-file"),
+    code("Check key", [220, 300], FILECHECK),
+    http("Get reel", [440, 300], "GET", RENDERER + "/jobs/{{ $json.job }}/files/reel.mp4", auth="header", cred=RCRED,
+         options={"response": {"response": {"responseFormat": "file", "outputPropertyName": "data"}}}),
+    node("Send video", "n8n-nodes-base.respondToWebhook", 1.1, [660, 300], {
+        "respondWith": "binary", "inputDataFieldName": "data",
+        "options": {"responseHeaders": {"entries": [{"name": "Content-Type", "value": "video/mp4"}]}}}),
+]
+conn = {}
+chain(conn, ["Reel link", "Check key", "Get reel", "Send video"])
+save("CK Reel – Reel link (for Meta)", nodes, conn, "ck_reel_file.json", ERR_WF)
 
 # ------------------------------------------------------------------ topic scheduler
 TCFG = r"""
