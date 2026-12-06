@@ -179,7 +179,8 @@
   "settings": {
     "executionOrder": "v1",
     "saveManualExecutions": true,
-    "timezone": "Asia/Kolkata"
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "CzAzBiM9xFjnsVX2"
   },
   "pinData": {}
 }

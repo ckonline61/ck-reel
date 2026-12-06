@@ -54,7 +54,7 @@ return [{ json: {
   wait_seconds: wait,
   // ---- editable settings ----
   graph: 'https://graph.facebook.com/v26.0',
-  page_id: '',                 // खाली = Meta token से जुड़ा पहला Page
+  page_id: '173576194212005',  // CK Online Service Mainpur (खाली = token से जुड़ा पहला Page)
   publish_instagram: true,
   publish_facebook: true,
   renderer: 'http://ck-renderer:8000',

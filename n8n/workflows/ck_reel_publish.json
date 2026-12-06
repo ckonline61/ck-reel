@@ -15,7 +15,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const i = $json;\nconst now = new Date(Date.now() + 5.5 * 3600e3);           // IST clock\nlet wait = 0;\nif (/^\\d{1,2}$/.test(String(i.when || ''))) {               // publish at HH:00 IST\n  const h = Number(i.when); const t = new Date(now); t.setUTCHours(h, 0, 0, 0);\n  if (t <= now) t.setUTCDate(t.getUTCDate() + 1);\n  wait = Math.round((t - now) / 1000);\n}\nconst tags = (i.hashtags || []).slice(0, 25).join(' ');\nconst caption = [i.caption || i.title || '', tags].filter(Boolean).join('\\n\\n').slice(0, 2150);\nreturn [{ json: {\n  job_id: i.job_id, title: i.title || '', caption,\n  fb_description: [i.facebook_description || i.caption || i.title || '', tags].filter(Boolean).join('\\n\\n').slice(0, 2150),\n  wait_seconds: wait,\n  // ---- editable settings ----\n  graph: 'https://graph.facebook.com/v26.0',\n  page_id: '',                 // खाली = Meta token से जुड़ा पहला Page\n  publish_instagram: true,\n  publish_facebook: true,\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n}}];"
+        "jsCode": "const i = $json;\nconst now = new Date(Date.now() + 5.5 * 3600e3);           // IST clock\nlet wait = 0;\nif (/^\\d{1,2}$/.test(String(i.when || ''))) {               // publish at HH:00 IST\n  const h = Number(i.when); const t = new Date(now); t.setUTCHours(h, 0, 0, 0);\n  if (t <= now) t.setUTCDate(t.getUTCDate() + 1);\n  wait = Math.round((t - now) / 1000);\n}\nconst tags = (i.hashtags || []).slice(0, 25).join(' ');\nconst caption = [i.caption || i.title || '', tags].filter(Boolean).join('\\n\\n').slice(0, 2150);\nreturn [{ json: {\n  job_id: i.job_id, title: i.title || '', caption,\n  fb_description: [i.facebook_description || i.caption || i.title || '', tags].filter(Boolean).join('\\n\\n').slice(0, 2150),\n  wait_seconds: wait,\n  // ---- editable settings ----\n  graph: 'https://graph.facebook.com/v26.0',\n  page_id: '173576194212005',  // CK Online Service Mainpur (खाली = token से जुड़ा पहला Page)\n  publish_instagram: true,\n  publish_facebook: true,\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n}}];"
       },
       "name": "Publish config",
       "type": "n8n-nodes-base.code",
@@ -808,7 +808,8 @@
   "settings": {
     "executionOrder": "v1",
     "saveManualExecutions": true,
-    "timezone": "Asia/Kolkata"
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "CzAzBiM9xFjnsVX2"
   },
   "pinData": {}
 }

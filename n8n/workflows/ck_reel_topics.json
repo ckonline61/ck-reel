@@ -22,7 +22,7 @@
     },
     {
       "parameters": {
-        "jsCode": "return [{ json: {\n  // ---- editable settings ----\n  claude_model: 'claude-haiku-5-5', price_in_per_mtok: 0.10, price_out_per_mtok: 0.50, price_per_web_search: 0.01,\n  monthly_budget_usd: 5,\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n  generate_workflow_id: '',\n  services: 'आधार, PAN कार्ड (नया और correction), वोटर ID, आय/जाति/निवास प्रमाण पत्र, राशन कार्ड, आयुष्मान कार्ड, ' +\n            'PM-Kisan, e-Shram, उद्यम/MSME रजिस्ट्रेशन, GST, income tax return, scholarship, पेंशन, सरकारी भर्ती के online form',\n}}];"
+        "jsCode": "return [{ json: {\n  // ---- editable settings ----\n  claude_model: 'claude-haiku-5-5', price_in_per_mtok: 0.10, price_out_per_mtok: 0.50, price_per_web_search: 0.01,\n  monthly_budget_usd: 5,\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n  generate_workflow_id: 'qNOvVhq5lZ5kWGBz',\n  services: 'आधार, PAN कार्ड (नया और correction), वोटर ID, आय/जाति/निवास प्रमाण पत्र, राशन कार्ड, आयुष्मान कार्ड, ' +\n            'PM-Kisan, e-Shram, उद्यम/MSME रजिस्ट्रेशन, GST, income tax return, scholarship, पेंशन, सरकारी भर्ती के online form',\n}}];"
       },
       "name": "Topic config",
       "type": "n8n-nodes-base.code",
@@ -483,7 +483,8 @@
   "settings": {
     "executionOrder": "v1",
     "saveManualExecutions": true,
-    "timezone": "Asia/Kolkata"
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "CzAzBiM9xFjnsVX2"
   },
   "pinData": {}
 }
