@@ -67,11 +67,6 @@ class Scene(BaseModel):
     camera: Camera = Field(default_factory=Camera)
     transition: Literal["fade", "none"] = "fade"
 
-    @model_validator(mode="after")
-    def _needs_time(self) -> "Scene":
-        if self.narration_audio is None and self.duration is None:
-            raise ValueError(f"scene {self.id}: give narration_audio or duration")
-        return self
 
 
 class Music(BaseModel):
@@ -86,13 +81,21 @@ class Storyboard(BaseModel):
     fps: Literal[24, 25, 30] = 30
     brand: Brand = Field(default_factory=Brand)
     music: Optional[Music] = None
+    # One narration for the whole reel (one TTS request). The renderer splits it into
+    # scenes at the pauses between them; per-scene narration_audio is then not allowed.
+    narration_audio: Optional[str] = None
     scenes: list[Scene] = Field(..., min_length=1, max_length=20)
 
     @model_validator(mode="after")
-    def _unique_ids(self) -> "Storyboard":
+    def _checks(self) -> "Storyboard":
         ids = [s.id for s in self.scenes]
         if len(ids) != len(set(ids)):
             raise ValueError("scene ids must be unique")
+        for s in self.scenes:
+            if self.narration_audio and s.narration_audio:
+                raise ValueError(f"scene {s.id}: use either storyboard narration_audio or scene narration_audio")
+            if not self.narration_audio and s.narration_audio is None and s.duration is None:
+                raise ValueError(f"scene {s.id}: give narration_audio or duration")
         return self
 
     @property

@@ -83,17 +83,21 @@ class Renderer:
         self.W, self.H, self.k = W, H, W / 1080  # k scales every layout constant
 
         progress(0.02, "validating assets")
-        timings = self._timings(sb)
+        scene_audio: list[Path | None] = [
+            self._asset(sc.narration_audio, AUDIO_EXT) if sc.narration_audio else None for sc in sb.scenes]
+        if sb.narration_audio:
+            # one TTS take for the whole reel -> cut at the pauses between scenes
+            whole = self._asset(sb.narration_audio, AUDIO_EXT)
+            weights = [max(len((sc.subtitle or "").replace(" ", "")), 1) for sc in sb.scenes]
+            scene_audio = aud.split_narration(whole, weights, work_dir / "segments", timeout=self._left(deadline))
+        timings = self._timings(sb, scene_audio)
         total = sum(t.duration for t in timings)
         if total > self.s.max_total_duration_s:
             raise AssetError(f"total duration {total:.1f}s exceeds limit {self.s.max_total_duration_s}s")
 
         progress(0.05, "building narration")
         narration = work_dir / "narration.wav"
-        segments = []
-        for sc, tm in zip(sb.scenes, timings):
-            path = self._asset(sc.narration_audio, AUDIO_EXT) if sc.narration_audio else None
-            segments.append((path, tm.duration))
+        segments = [(path, tm.duration) for path, tm in zip(scene_audio, timings)]
         aud.build_narration(segments, narration, timeout=self._left(deadline))
 
         progress(0.10, "preparing scenes")
@@ -173,12 +177,12 @@ class Renderer:
     def _asset(self, ref: str, exts: set[str]) -> Path:
         return resolve_asset(ref, self.roots, exts)
 
-    def _timings(self, sb: Storyboard) -> list[SceneTiming]:
+    def _timings(self, sb: Storyboard, scene_audio: list[Path | None]) -> list[SceneTiming]:
         out, t = [], 0.0
-        for sc in sb.scenes:
+        for sc, path in zip(sb.scenes, scene_audio):
             speech = 0.0
-            if sc.narration_audio:
-                speech = aud.probe_duration(self._asset(sc.narration_audio, AUDIO_EXT))
+            if path is not None:
+                speech = aud.probe_duration(path)
             dur = speech + sc.tail_pad if speech else 0.0
             if sc.duration:
                 dur = max(dur, sc.duration)

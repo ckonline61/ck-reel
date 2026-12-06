@@ -146,42 +146,44 @@ return [{ json: {
 """
 
 SPLIT = r"""
+// ONE Gemini request for the whole reel (free tier allows ~10 TTS requests a day).
+// Scenes are separate paragraphs; the renderer cuts the audio at the pauses.
 const c = $('Config').first().json;
-return $json.scenes.map(s => ({ json: {
-  scene_id: s.id,
+const text = $json.scenes.map(s => s.tts_text).join('\n\n');
+return [{ json: {
+  scene_ids: $json.scenes.map(s => s.id),
   tts_request: {
-    contents: [{ parts: [{ text: c.tts_style + '\n' + s.tts_text }] }],
+    contents: [{ parts: [{ text: c.tts_style + ' Leave a clear pause of about one second between paragraphs.\n\n' + text }] }],
     generationConfig: { responseModalities: ['AUDIO'],
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: c.tts_voice } } } },
   },
-}}));
+}}];
 """
 
 PREP_UPLOAD = r"""
-const sceneId = $('Split scenes').item.json.scene_id;
 const parts = ((($json.candidates || [])[0] || {}).content || {}).parts || [];
 const part = parts.find(p => p.inlineData && p.inlineData.data);
-if (!part) throw new Error('Gemini ने scene ' + sceneId + ' की आवाज़ नहीं लौटाई: ' + JSON.stringify($json).slice(0, 300));
+if (!part) throw new Error('Gemini ने आवाज़ नहीं लौटाई: ' + JSON.stringify($json).slice(0, 300));
 const mime = part.inlineData.mimeType || '';
 let format = 'pcm_s16le_24000';
 if (/wav/i.test(mime)) format = 'wav';
 else if (/mpeg|mp3/i.test(mime)) format = 'mp3';
 else if (/rate=(\d+)/.test(mime) && RegExp.$1 !== '24000') throw new Error('Unexpected audio rate: ' + mime);
-return { json: { scene_id: sceneId, upload: { filename: sceneId + '.audio', format, content_base64: part.inlineData.data } } };
+return { json: { upload: { filename: 'narration.audio', format, content_base64: part.inlineData.data } } };
 """
 
 BUILD = r"""
 const c = $('Config').first().json;
 const draft = $('Validate script').first().json;
-const refs = $input.all().map(i => i.json.ref);
-if (refs.length !== draft.scenes.length) throw new Error('Audio count ' + refs.length + ' != scenes ' + draft.scenes.length);
-const scenes = draft.scenes.map((s, i) => {
+const ref = $input.first().json.ref;
+if (!ref) throw new Error('Audio upload failed: ' + JSON.stringify($input.first().json).slice(0, 200));
+const scenes = draft.scenes.map(s => {
   const { tts_text, ...rest } = s;
-  const out = { ...rest, narration_audio: refs[i] };
-  for (const k of ['headline', 'bubble', 'icon']) if (out[k] == null) delete out[k];
-  return out;
+  for (const k of ['headline', 'bubble', 'icon']) if (rest[k] == null) delete rest[k];
+  return rest;
 });
-return [{ json: { storyboard: { title: draft.title, preset: c.preset, fps: 30, brand: c.brand, music: c.music, scenes } } }];
+return [{ json: { storyboard: { title: draft.title, preset: c.preset, fps: 30, brand: c.brand, music: c.music,
+                                narration_audio: ref, scenes } } }];
 """
 
 DONE = r"""

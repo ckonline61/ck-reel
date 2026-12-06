@@ -170,3 +170,63 @@ def test_invalid_asset_fails_job_cleanly(client):
             break
         time.sleep(0.25)
     assert st["status"] == "failed" and "not found" in st["error"]
+
+
+# ---------- one narration for the whole reel (one TTS request) ----------
+def _speech_with_pauses(tmp_path, lens=(1.2, 2.4, 1.6), pause=0.6) -> Path:
+    """Tones stand in for spoken scenes, separated by silence like a TTS take."""
+    parts = []
+    for i, d in enumerate(lens):
+        tone(tmp_path / f"p{i}.wav", d)
+        parts.append(tmp_path / f"p{i}.wav")
+    args = ["ffmpeg", "-y", "-v", "error"]
+    flt = []
+    for i, p in enumerate(parts):
+        args += ["-i", str(p)]
+        flt.append(f"[{i}:a]aresample=48000,apad=pad_dur={pause}[a{i}]")
+    flt.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[o]")
+    out = tmp_path / "whole.wav"
+    subprocess.run(args + ["-filter_complex", ";".join(flt), "-map", "[o]", str(out)], check=True)
+    return out
+
+
+def test_split_narration_at_pauses(tmp_path):
+    from app.audio import probe_duration, split_narration
+    whole = _speech_with_pauses(tmp_path)
+    segs = split_narration(whole, [12, 24, 16], tmp_path / "segs", timeout=60)
+    durs = [probe_duration(s) for s in segs]
+    assert len(segs) == 3
+    for got, want in zip(durs, (1.2, 2.4, 1.6)):
+        assert got == pytest.approx(want, abs=0.25)
+
+
+def test_choose_cuts_falls_back_without_pauses():
+    from app.audio import choose_cuts
+    cuts = choose_cuts(10.0, [], [1, 1, 2])
+    assert [a for a, b in cuts] == pytest.approx([2.5, 5.0])
+
+
+def test_storyboard_level_narration_render(client, tmp_path):
+    whole = _speech_with_pauses(tmp_path)
+    up = client.post("/uploads", headers=H, json={"filename": "w.wav", "format": "wav",
+                                                  "content_base64": base64.b64encode(whole.read_bytes()).decode()}).json()
+    sb = {"title": "one take", "preset": "720p", "fps": 24, "narration_audio": up["ref"],
+          "scenes": [{"id": "a", "subtitle": "पहला दृश्य छोटा", "tail_pad": 0.3},
+                     {"id": "b", "subtitle": "दूसरा दृश्य थोड़ा लंबा वाला है", "tail_pad": 0.3},
+                     {"id": "c", "subtitle": "तीसरा दृश्य मध्यम", "tail_pad": 0.3}]}
+    jid = client.post("/jobs", headers=H, json=sb).json()["job_id"]
+    for _ in range(240):
+        st = client.get(f"/jobs/{jid}", headers=H).json()
+        if st["status"] in ("done", "failed"):
+            break
+        time.sleep(0.5)
+    assert st["status"] == "done", st.get("error")
+    scenes = st["result"]["scenes"]
+    assert [round(s["duration"], 1) for s in scenes] == pytest.approx([1.5, 2.7, 1.9], abs=0.15)
+
+
+def test_mixing_narration_modes_rejected():
+    from app.schema import Storyboard
+    with pytest.raises(Exception):
+        Storyboard(title="x", narration_audio="uploads/a.wav",
+                   scenes=[{"id": "a", "narration_audio": "uploads/b.wav"}])

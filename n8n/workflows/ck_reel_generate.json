@@ -153,7 +153,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const c = $('Config').first().json;\nreturn $json.scenes.map(s => ({ json: {\n  scene_id: s.id,\n  tts_request: {\n    contents: [{ parts: [{ text: c.tts_style + '\\n' + s.tts_text }] }],\n    generationConfig: { responseModalities: ['AUDIO'],\n      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: c.tts_voice } } } },\n  },\n}}));"
+        "jsCode": "// ONE Gemini request for the whole reel (free tier allows ~10 TTS requests a day).\n// Scenes are separate paragraphs; the renderer cuts the audio at the pauses.\nconst c = $('Config').first().json;\nconst text = $json.scenes.map(s => s.tts_text).join('\\n\\n');\nreturn [{ json: {\n  scene_ids: $json.scenes.map(s => s.id),\n  tts_request: {\n    contents: [{ parts: [{ text: c.tts_style + ' Leave a clear pause of about one second between paragraphs.\\n\\n' + text }] }],\n    generationConfig: { responseModalities: ['AUDIO'],\n      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: c.tts_voice } } } },\n  },\n}}];"
       },
       "name": "Split scenes",
       "type": "n8n-nodes-base.code",
@@ -201,7 +201,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const sceneId = $('Split scenes').item.json.scene_id;\nconst parts = ((($json.candidates || [])[0] || {}).content || {}).parts || [];\nconst part = parts.find(p => p.inlineData && p.inlineData.data);\nif (!part) throw new Error('Gemini ने scene ' + sceneId + ' की आवाज़ नहीं लौटाई: ' + JSON.stringify($json).slice(0, 300));\nconst mime = part.inlineData.mimeType || '';\nlet format = 'pcm_s16le_24000';\nif (/wav/i.test(mime)) format = 'wav';\nelse if (/mpeg|mp3/i.test(mime)) format = 'mp3';\nelse if (/rate=(\\d+)/.test(mime) && RegExp.$1 !== '24000') throw new Error('Unexpected audio rate: ' + mime);\nreturn { json: { scene_id: sceneId, upload: { filename: sceneId + '.audio', format, content_base64: part.inlineData.data } } };",
+        "jsCode": "const parts = ((($json.candidates || [])[0] || {}).content || {}).parts || [];\nconst part = parts.find(p => p.inlineData && p.inlineData.data);\nif (!part) throw new Error('Gemini ने आवाज़ नहीं लौटाई: ' + JSON.stringify($json).slice(0, 300));\nconst mime = part.inlineData.mimeType || '';\nlet format = 'pcm_s16le_24000';\nif (/wav/i.test(mime)) format = 'wav';\nelse if (/mpeg|mp3/i.test(mime)) format = 'mp3';\nelse if (/rate=(\\d+)/.test(mime) && RegExp.$1 !== '24000') throw new Error('Unexpected audio rate: ' + mime);\nreturn { json: { upload: { filename: 'narration.audio', format, content_base64: part.inlineData.data } } };",
         "mode": "runOnceForEachItem"
       },
       "name": "Prepare upload",
@@ -241,7 +241,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const c = $('Config').first().json;\nconst draft = $('Validate script').first().json;\nconst refs = $input.all().map(i => i.json.ref);\nif (refs.length !== draft.scenes.length) throw new Error('Audio count ' + refs.length + ' != scenes ' + draft.scenes.length);\nconst scenes = draft.scenes.map((s, i) => {\n  const { tts_text, ...rest } = s;\n  const out = { ...rest, narration_audio: refs[i] };\n  for (const k of ['headline', 'bubble', 'icon']) if (out[k] == null) delete out[k];\n  return out;\n});\nreturn [{ json: { storyboard: { title: draft.title, preset: c.preset, fps: 30, brand: c.brand, music: c.music, scenes } } }];"
+        "jsCode": "const c = $('Config').first().json;\nconst draft = $('Validate script').first().json;\nconst ref = $input.first().json.ref;\nif (!ref) throw new Error('Audio upload failed: ' + JSON.stringify($input.first().json).slice(0, 200));\nconst scenes = draft.scenes.map(s => {\n  const { tts_text, ...rest } = s;\n  for (const k of ['headline', 'bubble', 'icon']) if (rest[k] == null) delete rest[k];\n  return rest;\n});\nreturn [{ json: { storyboard: { title: draft.title, preset: c.preset, fps: 30, brand: c.brand, music: c.music,\n                                narration_audio: ref, scenes } } }];"
       },
       "name": "Build storyboard",
       "type": "n8n-nodes-base.code",
