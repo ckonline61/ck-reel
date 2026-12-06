@@ -200,9 +200,9 @@ return [{ json: { job: q.job } }];
 nodes = [
     node("Reel link", "n8n-nodes-base.webhook", 2, [0, 300],
          {"httpMethod": "GET", "path": "ck-reel-file", "responseMode": "responseNode", "options": {}},
-         webhookId="ck-reel-file"),
+         webhookId="5b1f3c2e-8d4a-4f0e-9c6b-2a7e1d9f4c3b"),
     code("Check key", [220, 300], FILECHECK),
-    http("Get reel", [440, 300], "GET", RENDERER + "/jobs/{{ $json.job }}/files/reel.mp4", auth="header", cred=RCRED,
+    http("Get reel", [440, 300], "GET", "=" + RENDERER + "/jobs/{{ $json.job }}/files/reel.mp4", auth="header", cred=RCRED,
          options={"response": {"response": {"responseFormat": "file", "outputPropertyName": "data"}}}),
     node("Send video", "n8n-nodes-base.respondToWebhook", 1.1, [660, 300], {
         "respondWith": "binary", "inputDataFieldName": "data",
