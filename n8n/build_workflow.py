@@ -78,7 +78,7 @@ ${text}`;
 
 return [{ json: {
   source_text: text, source_host: host, source_official: official,
-  request: { model: c.claude_model, max_tokens: 3000, system, messages: [{ role: 'user', content: user }] },
+  request: { model: c.claude_model, max_tokens: 8000, system, messages: [{ role: 'user', content: user }] },
 }}];
 """
 
@@ -89,7 +89,7 @@ const usage = $json.usage || {};
 const raw = (($json.content || []).find(p => p.type === 'text') || {}).text || '';
 let d;
 try { d = JSON.parse(raw.replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim()); }
-catch (e) { throw new Error('Claude ने valid JSON नहीं लौटाया: ' + raw.slice(0, 300)); }
+catch (e) { throw new Error('Claude ने valid JSON नहीं लौटाया (stop_reason=' + $json.stop_reason + '): ' + raw.slice(-200)); }
 
 const cost = (usage.input_tokens || 0) / 1e6 * c.price_in_per_mtok + (usage.output_tokens || 0) / 1e6 * c.price_out_per_mtok;
 if (cost > c.max_cost_per_reel_usd) throw new Error('Script cost estimate $' + cost.toFixed(4) + ' > limit');
