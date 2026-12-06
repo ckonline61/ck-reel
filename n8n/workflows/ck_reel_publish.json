@@ -208,35 +208,11 @@
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "={{ $json.uri }}",
-        "options": {
-          "timeout": 300000
-        },
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "=OAuth {{ $('Pick page').first().json.page_token }}"
-            },
-            {
-              "name": "offset",
-              "value": "0"
-            },
-            {
-              "name": "file_size",
-              "value": "={{ $json.file_size }}"
-            }
-          ]
-        },
-        "sendBody": true,
-        "contentType": "binaryData",
-        "inputDataFieldName": "reel"
+        "jsCode": "// send the whole file in one request (rupload needs the full body + offset/file_size headers)\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'reel');\nconst url = $json.uri || $json.upload_url;\nif (!url) throw new Error('Meta ने upload URL नहीं दिया: ' + JSON.stringify($json).slice(0, 300));\nconst tok = $('Pick page').first().json.page_token;\nlet res;\ntry {\n  res = await this.helpers.httpRequest({ method: 'POST', url, body: buf, json: false, timeout: 300000,\n    headers: { Authorization: 'OAuth ' + tok, offset: '0', file_size: String(buf.length), 'Content-Type': 'application/octet-stream' } });\n} catch (e) {\n  const body = (e.response && (e.response.body || e.response.data)) || e.description || '';\n  throw new Error('Video upload failed: ' + e.message + ' ' + String(typeof body === 'string' ? body : JSON.stringify(body)).slice(0, 500));\n}\nif (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { res = { raw: res }; } }\nreturn [{ json: { ...res, bytes: buf.length } }];"
       },
       "name": "IG: upload",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [
         2200,
         200
@@ -411,35 +387,11 @@
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "={{ $json.upload_url }}",
-        "options": {
-          "timeout": 300000
-        },
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "=OAuth {{ $('Pick page').first().json.page_token }}"
-            },
-            {
-              "name": "offset",
-              "value": "0"
-            },
-            {
-              "name": "file_size",
-              "value": "={{ $json.file_size }}"
-            }
-          ]
-        },
-        "sendBody": true,
-        "contentType": "binaryData",
-        "inputDataFieldName": "reel"
+        "jsCode": "// send the whole file in one request (rupload needs the full body + offset/file_size headers)\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'reel');\nconst url = $json.uri || $json.upload_url;\nif (!url) throw new Error('Meta ने upload URL नहीं दिया: ' + JSON.stringify($json).slice(0, 300));\nconst tok = $('Pick page').first().json.page_token;\nlet res;\ntry {\n  res = await this.helpers.httpRequest({ method: 'POST', url, body: buf, json: false, timeout: 300000,\n    headers: { Authorization: 'OAuth ' + tok, offset: '0', file_size: String(buf.length), 'Content-Type': 'application/octet-stream' } });\n} catch (e) {\n  const body = (e.response && (e.response.body || e.response.data)) || e.description || '';\n  throw new Error('Video upload failed: ' + e.message + ' ' + String(typeof body === 'string' ? body : JSON.stringify(body)).slice(0, 500));\n}\nif (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { res = { raw: res }; } }\nreturn [{ json: { ...res, bytes: buf.length } }];"
       },
       "name": "FB: upload",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [
         4400,
         200

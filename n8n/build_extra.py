@@ -86,6 +86,24 @@ const r = $('Reel size').first();
 return [{ json: { ...$json, file_size: r.json.file_size }, binary: r.binary }];
 """
 
+UPLOAD = r"""
+// send the whole file in one request (rupload needs the full body + offset/file_size headers)
+const buf = await this.helpers.getBinaryDataBuffer(0, 'reel');
+const url = $json.uri || $json.upload_url;
+if (!url) throw new Error('Meta ने upload URL नहीं दिया: ' + JSON.stringify($json).slice(0, 300));
+const tok = $('Pick page').first().json.page_token;
+let res;
+try {
+  res = await this.helpers.httpRequest({ method: 'POST', url, body: buf, json: false, timeout: 300000,
+    headers: { Authorization: 'OAuth ' + tok, offset: '0', file_size: String(buf.length), 'Content-Type': 'application/octet-stream' } });
+} catch (e) {
+  const body = (e.response && (e.response.body || e.response.data)) || e.description || '';
+  throw new Error('Video upload failed: ' + e.message + ' ' + String(typeof body === 'string' ? body : JSON.stringify(body)).slice(0, 500));
+}
+if (typeof res === 'string') { try { res = JSON.parse(res); } catch (e) { res = { raw: res }; } }
+return [{ json: { ...res, bytes: buf.length } }];
+"""
+
 IG_STATUS = r"""
 const s = $json.status_code;
 if (s === 'ERROR' || s === 'EXPIRED') throw new Error('Instagram processing failed: ' + ($json.status || s));
@@ -131,9 +149,7 @@ nodes = [
          body="={{ JSON.stringify({ media_type: 'REELS', upload_type: 'resumable', share_to_feed: true, "
               "caption: $('Publish config').first().json.caption, access_token: " + PT + " }) }}"),
     code("IG: attach video", [1980, 200], ATTACH),
-    http("IG: upload", [2200, 200], "POST", "={{ $json.uri }}", binary_field="reel",
-         headers={"Authorization": "=OAuth {{ " + PT + " }}", "offset": "0", "file_size": "={{ $json.file_size }}"},
-         options={"timeout": 300000}),
+    code("IG: upload", [2200, 200], UPLOAD),
     node("IG: wait 15s", "n8n-nodes-base.wait", 1.1, [2420, 200], {"resume": "timeInterval", "amount": 15, "unit": "seconds"},
          webhookId="ck-reel-ig-wait"),
     http("IG: status", [2640, 200], "GET",
@@ -150,9 +166,7 @@ nodes = [
     http("FB: start", [3960, 200], "POST", G + "/{{ $('Pick page').first().json.page_id }}/video_reels",
          body="={{ JSON.stringify({ upload_phase: 'start', access_token: " + PT + " }) }}"),
     code("FB: attach video", [4180, 200], ATTACH),
-    http("FB: upload", [4400, 200], "POST", "={{ $json.upload_url }}", binary_field="reel",
-         headers={"Authorization": "=OAuth {{ " + PT + " }}", "offset": "0", "file_size": "={{ $json.file_size }}"},
-         options={"timeout": 300000}),
+    code("FB: upload", [4400, 200], UPLOAD),
     http("FB: finish", [4620, 200], "POST", G + "/{{ $('Pick page').first().json.page_id }}/video_reels",
          body="={{ JSON.stringify({ upload_phase: 'finish', video_state: 'PUBLISHED', video_id: $('FB: start').first().json.video_id, "
               "description: $('Publish config').first().json.fb_description, access_token: " + PT + " }) }}"),
