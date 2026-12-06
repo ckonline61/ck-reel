@@ -44,7 +44,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const f = $json;\nconst pick = (...keys) => { for (const k of keys) if (f[k] !== undefined) return String(f[k]).trim(); return ''; };\nreturn [{ json: {\n  topic: pick('Topic', 'topic'),\n  source_url: pick('Official source URL', 'source_url'),\n  notes: pick('Notes', 'notes'),\n  // ---- editable settings ----\n  claude_model: 'claude-haiku-5-5',\n  price_in_per_mtok: 0.10,   // USD, Haiku 5.5, prompts up to 100k tokens (estimate only)\n  price_out_per_mtok: 0.50,\n  max_cost_per_reel_usd: 0.05,\n  tts_url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',\n  tts_voice: 'Charon',\n  tts_style: 'Read this aloud in Hindi with a warm, clear, friendly presenter voice at a natural pace:',\n  renderer: 'http://ck-renderer:8000',\n  preset: '1080p',\n  official_domains: ['.gov.in', '.nic.in'],\n  closing_line: 'ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर, मैनपुर से जुड़े रहें।',\n  banned: 'मुफ्त|मुफ़्त|फ्री|\\\\bfree\\\\b|खर्च|पैसा|पैसे|फीस|शुल्क|रुपय|रुपए|₹|चार्ज|\\\\bcharge|कीमत|लागत|सस्त|महंग|\\\\bprice|\\\\bcost|\\\\bfees?\\\\b',\n  brand: { name: 'CK Online सेंटर', tagline: 'मैनपुर, छत्तीसगढ़', primary_color: '#0D4164', accent_color: '#E2650C', logo: 'brand/ck_logo.png' },\n  music: { asset: 'music/soft_pad.wav', volume: 0.10, duck: true },\n  assets: {\n    characters: ['presenter', 'presenter_wave', 'farmer', 'shopkeeper', 'student', 'customer_woman', 'teacher', 'office_worker'],\n    backgrounds: ['studio_blue', 'csc_office', 'village', 'shop'],\n    icons: ['check', 'warning', 'document', 'id_card', 'phone', 'calendar', 'question'],\n  },\n}}];"
+        "jsCode": "const f = $json;\nconst pick = (...keys) => { for (const k of keys) if (f[k] !== undefined) return String(f[k]).trim(); return ''; };\nreturn [{ json: {\n  topic: pick('Topic', 'topic'),\n  source_url: pick('Official source URL', 'source_url'),\n  notes: pick('Notes', 'notes'),\n  // ---- editable settings ----\n  claude_model: 'claude-haiku-5-5',\n  price_in_per_mtok: 0.10,   // USD, Haiku 5.5, prompts up to 100k tokens (estimate only)\n  price_out_per_mtok: 0.50,\n  max_cost_per_reel_usd: 0.05,\n  tts_url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',\n  tts_voice: 'Charon',\n  tts_style: 'Read this aloud in Hindi with a warm, clear, friendly presenter voice at a natural pace:',\n  renderer: 'http://ck-renderer:8000',\n  telegram_chat_id: '8603561676',\n  preset: '1080p',\n  official_domains: ['.gov.in', '.nic.in'],\n  closing_line: 'ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर, मैनपुर से जुड़े रहें।',\n  banned: 'मुफ्त|मुफ़्त|फ्री|\\\\bfree\\\\b|खर्च|पैसा|पैसे|फीस|शुल्क|रुपय|रुपए|₹|चार्ज|\\\\bcharge|कीमत|लागत|सस्त|महंग|\\\\bprice|\\\\bcost|\\\\bfees?\\\\b',\n  brand: { name: 'CK Online सेंटर', tagline: 'मैनपुर, छत्तीसगढ़', primary_color: '#0D4164', accent_color: '#E2650C', logo: 'brand/ck_logo.png' },\n  music: { asset: 'music/soft_pad.wav', volume: 0.10, duck: true },\n  assets: {\n    characters: ['presenter', 'presenter_wave', 'farmer', 'shopkeeper', 'student', 'customer_woman', 'teacher', 'office_worker'],\n    backgrounds: ['studio_blue', 'csc_office', 'village', 'shop'],\n    icons: ['check', 'warning', 'document', 'id_card', 'phone', 'calendar', 'question'],\n  },\n}}];"
       },
       "name": "Config",
       "type": "n8n-nodes-base.code",
@@ -425,6 +425,249 @@
         3520,
         420
       ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "name": "Called again (regenerate)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $('Draft ready').first().json;\nconst lines = [];\nlines.push((d.status === 'NEEDS_REVIEW' ? '⚠️ ध्यान से जाँचें (NEEDS REVIEW)' : '✅ Draft तैयार') + ' — ' + d.title);\nlines.push('अवधि: ' + d.duration_s + ' सेकंड | Claude खर्च (अनुमान): $' + d.usage.claude_cost_usd_estimate);\nlines.push('');\nlines.push('📜 Script:');\nd.script.forEach((s, i) => lines.push((i + 1) + '. ' + s));\nlines.push('');\nlines.push('🔗 Source: ' + d.sources.map(s => s.url + (s.official ? ' (official)' : ' (⚠️ non-official)')).join(', '));\nif (d.unverified_claims.length) {\n  lines.push('⚠️ Source में न मिले दावे:');\n  d.unverified_claims.forEach(c => lines.push('• ' + c.claim));\n}\nif (d.uncertain.length) { lines.push('❓ अनिश्चित:'); d.uncertain.forEach(u => lines.push('• ' + u)); }\nlines.push('');\nlines.push('📝 Caption: ' + d.caption);\nlines.push(d.hashtags.join(' '));\nreturn [{ json: { text: lines.join('\\n').slice(0, 3900), caption: (d.title + ' | ' + d.status).slice(0, 900) }, binary: $('Draft ready').first().binary }];"
+      },
+      "name": "Approval text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "sendVideo",
+        "chatId": "={{ $('Config').first().json.telegram_chat_id }}",
+        "binaryData": true,
+        "binaryPropertyName": "reel",
+        "additionalFields": {
+          "caption": "={{ $json.caption }}"
+        }
+      },
+      "name": "Telegram: video",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3960,
+        200
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $('Config').first().json.telegram_chat_id }}",
+        "message": "={{ $('Approval text').first().json.text }}",
+        "responseType": "customForm",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve"
+                  },
+                  {
+                    "option": "Reject"
+                  },
+                  {
+                    "option": "Regenerate"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Note",
+              "fieldType": "textarea",
+              "placeholder": "Regenerate के लिए: क्या बदलना है?"
+            }
+          ]
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 2,
+              "resumeUnit": "days"
+            }
+          }
+        }
+      },
+      "name": "Telegram: approve?",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4180,
+        200
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      },
+      "webhookId": "ck-reel-approval"
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $json.data || $json;\nconst pick = (...k) => { for (const x of k) if (r[x] !== undefined) return String(r[x]); return ''; };\nconst decision = pick('Decision', 'decision', 'फैसला').toLowerCase();\nconst note = pick('Note', 'note');\nconst cfg = $('Config').first().json;\nconst d = $('Draft ready').first().json;\nreturn [{ json: { decision, note, job_id: d.job_id, title: d.title,\n  topic: cfg.topic, source_url: cfg.source_url,\n  notes: [cfg.notes, note ? 'पिछले draft पर फीडबैक: ' + note : ''].filter(Boolean).join('\\n') } }];"
+      },
+      "name": "Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4400,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "Approved?",
+              "leftValue": "={{ $json.decision }}",
+              "rightValue": "approve",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4620,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Config').first().json.telegram_chat_id }}",
+        "text": "=✅ Approved: {{ $json.title }} (job {{ $json.job_id }}). Publishing setup होने के बाद यह अपने-आप schedule होगी.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Telegram: approved",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4840,
+        100
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "Regenerate?",
+              "leftValue": "={{ $json.decision }}",
+              "rightValue": "regenerate",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Regenerate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        4840,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $workflow.id }}",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "name": "Regenerate draft",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        5060,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Config').first().json.telegram_chat_id }}",
+        "text": "=❌ Rejected: {{ $json.title }}. {{ $json.note }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Telegram: rejected",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5060,
+        420
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "CK Reel Bot"
+        }
+      }
     }
   ],
   "connections": {
@@ -623,6 +866,108 @@
         [
           {
             "node": "Wait 20s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Called again (regenerate)": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft ready": {
+      "main": [
+        [
+          {
+            "node": "Approval text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval text": {
+      "main": [
+        [
+          {
+            "node": "Telegram: video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: video": {
+      "main": [
+        [
+          {
+            "node": "Telegram: approve?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: approve?": {
+      "main": [
+        [
+          {
+            "node": "Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Telegram: approved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Regenerate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Regenerate?": {
+      "main": [
+        [
+          {
+            "node": "Regenerate draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: rejected",
             "type": "main",
             "index": 0
           }

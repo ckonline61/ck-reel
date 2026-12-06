@@ -24,6 +24,7 @@ return [{ json: {
   tts_voice: 'Charon',
   tts_style: 'Read this aloud in Hindi with a warm, clear, friendly presenter voice at a natural pace:',
   renderer: 'http://ck-renderer:8000',
+  telegram_chat_id: '8603561676',
   preset: '1080p',
   official_domains: ['.gov.in', '.nic.in'],
   closing_line: 'ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर, मैनपुर से जुड़े रहें।',
@@ -202,6 +203,40 @@ return [{
 }];
 """
 
+
+APPROVAL_TEXT = r"""
+const d = $('Draft ready').first().json;
+const lines = [];
+lines.push((d.status === 'NEEDS_REVIEW' ? '⚠️ ध्यान से जाँचें (NEEDS REVIEW)' : '✅ Draft तैयार') + ' — ' + d.title);
+lines.push('अवधि: ' + d.duration_s + ' सेकंड | Claude खर्च (अनुमान): $' + d.usage.claude_cost_usd_estimate);
+lines.push('');
+lines.push('📜 Script:');
+d.script.forEach((s, i) => lines.push((i + 1) + '. ' + s));
+lines.push('');
+lines.push('🔗 Source: ' + d.sources.map(s => s.url + (s.official ? ' (official)' : ' (⚠️ non-official)')).join(', '));
+if (d.unverified_claims.length) {
+  lines.push('⚠️ Source में न मिले दावे:');
+  d.unverified_claims.forEach(c => lines.push('• ' + c.claim));
+}
+if (d.uncertain.length) { lines.push('❓ अनिश्चित:'); d.uncertain.forEach(u => lines.push('• ' + u)); }
+lines.push('');
+lines.push('📝 Caption: ' + d.caption);
+lines.push(d.hashtags.join(' '));
+return [{ json: { text: lines.join('\n').slice(0, 3900), caption: (d.title + ' | ' + d.status).slice(0, 900) }, binary: $('Draft ready').first().binary }];
+"""
+
+DECISION = r"""
+const r = $json.data || $json;
+const pick = (...k) => { for (const x of k) if (r[x] !== undefined) return String(r[x]); return ''; };
+const decision = pick('Decision', 'decision', 'फैसला').toLowerCase();
+const note = pick('Note', 'note');
+const cfg = $('Config').first().json;
+const d = $('Draft ready').first().json;
+return [{ json: { decision, note, job_id: d.job_id, title: d.title,
+  topic: cfg.topic, source_url: cfg.source_url,
+  notes: [cfg.notes, note ? 'पिछले draft पर फीडबैक: ' + note : ''].filter(Boolean).join('\n') } }];
+"""
+
 R = "={{ $('Config').first().json.renderer }}"
 RCRED = {"httpHeaderAuth": {"id": "", "name": "CK Renderer"}}
 
@@ -304,6 +339,49 @@ conn["Done?"] = {"main": [[{"node": "Download reel", "type": "main", "index": 0}
 conn["Download reel"] = {"main": [[{"node": "Draft ready", "type": "main", "index": 0}]]}
 conn["Failed?"] = {"main": [[{"node": "Render failed", "type": "main", "index": 0}],
                             [{"node": "Wait 20s", "type": "main", "index": 0}]]}
+
+
+TG = {"telegramApi": {"id": "", "name": "CK Reel Bot"}}
+CHAT = "={{ $('Config').first().json.telegram_chat_id }}"
+nodes += [
+    node("Called again (regenerate)", "n8n-nodes-base.executeWorkflowTrigger", 1.1, [0, 520], {"inputSource": "passthrough"}),
+    code("Approval text", [3740, 200], APPROVAL_TEXT),
+    node("Telegram: video", "n8n-nodes-base.telegram", 1.2, [3960, 200], {
+        "operation": "sendVideo", "chatId": CHAT, "binaryData": True, "binaryPropertyName": "reel",
+        "additionalFields": {"caption": "={{ $json.caption }}"}}, credentials=TG),
+    node("Telegram: approve?", "n8n-nodes-base.telegram", 1.2, [4180, 200], {
+        "operation": "sendAndWait", "chatId": CHAT,
+        "message": "={{ $('Approval text').first().json.text }}",
+        "responseType": "customForm",
+        "formFields": {"values": [
+            {"fieldLabel": "Decision", "fieldType": "dropdown", "requiredField": True,
+             "fieldOptions": {"values": [{"option": "Approve"}, {"option": "Reject"}, {"option": "Regenerate"}]}},
+            {"fieldLabel": "Note", "fieldType": "textarea", "placeholder": "Regenerate के लिए: क्या बदलना है?"}]},
+        "options": {"limitWaitTime": {"values": {"limitType": "afterTimeInterval", "resumeAmount": 2, "resumeUnit": "days"}}}},
+        credentials=TG, webhookId="ck-reel-approval"),
+    code("Decision", [4400, 200], DECISION),
+    if_node("Approved?", [4620, 200], "={{ $json.decision }}", "equals", "approve"),
+    node("Telegram: approved", "n8n-nodes-base.telegram", 1.2, [4840, 100], {
+        "chatId": CHAT, "text": "=✅ Approved: {{ $json.title }} (job {{ $json.job_id }}). Publishing setup होने के बाद यह अपने-आप schedule होगी.",
+        "additionalFields": {"appendAttribution": False}}, credentials=TG),
+    if_node("Regenerate?", [4840, 320], "={{ $json.decision }}", "equals", "regenerate"),
+    node("Regenerate draft", "n8n-nodes-base.executeWorkflow", 1.2, [5060, 260], {
+        "workflowId": {"__rl": True, "value": "={{ $workflow.id }}", "mode": "id"},
+        "options": {"waitForSubWorkflow": False}}),
+    node("Telegram: rejected", "n8n-nodes-base.telegram", 1.2, [5060, 420], {
+        "chatId": CHAT, "text": "=❌ Rejected: {{ $json.title }}. {{ $json.note }}",
+        "additionalFields": {"appendAttribution": False}}, credentials=TG),
+]
+conn["Called again (regenerate)"] = {"main": [[{"node": "Config", "type": "main", "index": 0}]]}
+conn["Draft ready"] = {"main": [[{"node": "Approval text", "type": "main", "index": 0}]]}
+conn["Approval text"] = {"main": [[{"node": "Telegram: video", "type": "main", "index": 0}]]}
+conn["Telegram: video"] = {"main": [[{"node": "Telegram: approve?", "type": "main", "index": 0}]]}
+conn["Telegram: approve?"] = {"main": [[{"node": "Decision", "type": "main", "index": 0}]]}
+conn["Decision"] = {"main": [[{"node": "Approved?", "type": "main", "index": 0}]]}
+conn["Approved?"] = {"main": [[{"node": "Telegram: approved", "type": "main", "index": 0}],
+                              [{"node": "Regenerate?", "type": "main", "index": 0}]]}
+conn["Regenerate?"] = {"main": [[{"node": "Regenerate draft", "type": "main", "index": 0}],
+                                [{"node": "Telegram: rejected", "type": "main", "index": 0}]]}
 
 wf = {"name": "CK Reel – Generate (topic → reel)", "nodes": nodes, "connections": conn,
       "settings": {"executionOrder": "v1", "saveManualExecutions": True}, "pinData": {}}
