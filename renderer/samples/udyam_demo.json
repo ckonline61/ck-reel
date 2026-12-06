@@ -1,0 +1,167 @@
+{
+  "_comment": "Demo storyboard. 'tts_text' is what the TTS speaks (n8n uses it); the renderer ignores it. Facts checked against udyamregistration.gov.in on 2026-12-06.",
+  "sources": [
+    {
+      "url": "https://udyamregistration.gov.in/",
+      "checked_at": "2026-12-06",
+      "claims": [
+        "Registration process is fully online, paperless and based on self-declaration",
+        "Aadhaar number needed; PAN (and GSTIN where applicable) linked since 01.04.2021",
+        "No documents need to be uploaded"
+      ]
+    }
+  ],
+  "storyboard": {
+    "title": "उद्यम रजिस्ट्रेशन: ज़रूरी बातें",
+    "preset": "1080p",
+    "fps": 30,
+    "brand": {
+      "name": "CK Online सेंटर",
+      "tagline": "मैनपुर, छत्तीसगढ़",
+      "primary_color": "#0D4164",
+      "accent_color": "#E2650C",
+      "logo": "brand/ck_logo.png"
+    },
+    "music": {
+      "asset": "music/soft_pad.wav",
+      "volume": 0.1,
+      "duck": true
+    },
+    "scenes": [
+      {
+        "id": "hook",
+        "tts_text": "क्या आपकी दुकान या छोटा बिज़नेस है? तो उद्यम रजिस्ट्रेशन के बारे में ये बातें ज़रूर जानिए।",
+        "background": "backgrounds/studio_blue.png",
+        "characters": [
+          {
+            "asset": "characters/presenter.png",
+            "position": "left",
+            "enter": "slide_left"
+          }
+        ],
+        "headline": "उद्यम रजिस्ट्रेशन",
+        "bubble": {
+          "text": "क्या आपका छोटा बिज़नेस है?",
+          "side": "left",
+          "delay": 0.5
+        },
+        "subtitle": "क्या आपकी दुकान या छोटा बिज़नेस है? तो उद्यम रजिस्ट्रेशन के बारे में ये बातें ज़रूर जानिए।",
+        "camera": {
+          "zoom_from": 1.0,
+          "zoom_to": 1.08
+        }
+      },
+      {
+        "id": "doubt",
+        "tts_text": "बहुत से लोग सोचते हैं कि इसके लिए ढेर सारे कागज़ात और कई चक्कर लगते हैं।",
+        "background": "backgrounds/shop.png",
+        "characters": [
+          {
+            "asset": "characters/shopkeeper.png",
+            "position": "right",
+            "enter": "slide_right"
+          }
+        ],
+        "bubble": {
+          "text": "क्या इसमें बहुत कागज़ लगेंगे?",
+          "side": "right",
+          "delay": 0.4
+        },
+        "icon": "icons/question.png",
+        "subtitle": "बहुत से लोग सोचते हैं कि इसके लिए ढेर सारे कागज़ात और कई चक्कर लगते हैं।",
+        "camera": {
+          "zoom_from": 1.05,
+          "zoom_to": 1.0,
+          "pan_x": -0.03
+        }
+      },
+      {
+        "id": "free",
+        "tts_text": "लेकिन उद्यम रजिस्ट्रेशन की पूरी प्रक्रिया ऑनलाइन है, और यह आपकी स्व-घोषणा पर आधारित है।",
+        "background": "backgrounds/csc_office.png",
+        "characters": [
+          {
+            "asset": "characters/presenter.png",
+            "position": "left",
+            "enter": "pop"
+          },
+          {
+            "asset": "characters/shopkeeper.png",
+            "position": "right",
+            "enter": "fade"
+          }
+        ],
+        "headline": "पूरी तरह ऑनलाइन, बिना कागज़",
+        "icon": "icons/check.png",
+        "subtitle": "लेकिन उद्यम रजिस्ट्रेशन की पूरी प्रक्रिया ऑनलाइन है, और यह आपकी स्व-घोषणा पर आधारित है।",
+        "camera": {
+          "zoom_from": 1.0,
+          "zoom_to": 1.06
+        }
+      },
+      {
+        "id": "documents",
+        "tts_text": "इसके लिए आधार नंबर और पैन चाहिए। कोई दस्तावेज़ अपलोड नहीं करना पड़ता।",
+        "background": "backgrounds/csc_office.png",
+        "characters": [
+          {
+            "asset": "characters/presenter.png",
+            "position": "left",
+            "enter": "none"
+          }
+        ],
+        "headline": "आधार नंबर + पैन",
+        "bubble": {
+          "text": "कोई दस्तावेज़ अपलोड नहीं!",
+          "side": "left",
+          "delay": 1.2
+        },
+        "icon": "icons/id_card.png",
+        "subtitle": "इसके लिए आधार नंबर और पैन चाहिए। कोई दस्तावेज़ अपलोड नहीं करना पड़ता।",
+        "camera": {
+          "zoom_from": 1.06,
+          "zoom_to": 1.12,
+          "pan_x": 0.02
+        }
+      },
+      {
+        "id": "official",
+        "tts_text": "आवेदन सिर्फ सरकारी वेबसाइट उद्यम रजिस्ट्रेशन डॉट जी ओ वी डॉट इन पर ही करें।",
+        "background": "backgrounds/studio_blue.png",
+        "characters": [
+          {
+            "asset": "characters/presenter.png",
+            "position": "left",
+            "enter": "slide_left"
+          }
+        ],
+        "headline": "udyamregistration.gov.in",
+        "icon": "icons/warning.png",
+        "subtitle": "आवेदन सिर्फ सरकारी वेबसाइट udyamregistration.gov.in पर ही करें।",
+        "camera": {
+          "zoom_from": 1.0,
+          "zoom_to": 1.05
+        }
+      },
+      {
+        "id": "closing",
+        "tts_text": "ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर, मैनपुर से जुड़े रहें।",
+        "background": "backgrounds/studio_blue.png",
+        "characters": [
+          {
+            "asset": "characters/presenter_wave.png",
+            "position": "center",
+            "enter": "pop"
+          }
+        ],
+        "headline": "CK Online सेंटर, मैनपुर",
+        "subtitle": "ऐसी ही उपयोगी जानकारी के लिए CK Online सेंटर, मैनपुर से जुड़े रहें।",
+        "tail_pad": 0.8,
+        "camera": {
+          "zoom_from": 1.0,
+          "zoom_to": 1.04
+        }
+      }
+    ]
+  }
+}

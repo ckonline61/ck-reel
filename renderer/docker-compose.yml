@@ -1,0 +1,37 @@
+# CK Online reel renderer: a separate compose project next to the existing n8n.
+# - No public ports: only n8n can reach it, at http://ck-renderer:8000 on n8n's network.
+# - Joins the network of the new n8n project (Hostinger app "ck-flow" -> network "ck-flow_default").
+# - Hostinger Docker Manager: paste this into "Compose manually"; set RENDER_API_TOKEN in Environment.
+services:
+  renderer:
+    build:
+      # public repo; Docker builds the image straight from GitHub (renderer folder)
+      context: https://github.com/ckonline61/ck-reel.git#main:renderer
+    image: ck-reel-renderer:1.0.0
+    container_name: ck-renderer
+    restart: unless-stopped
+    environment:
+      - RENDER_API_TOKEN=${RENDER_API_TOKEN}
+      - JOB_TIMEOUT_SECONDS=900
+      - RETENTION_DAYS=30
+      - MAX_TOTAL_DURATION_SECONDS=90
+      - X264_PRESET=veryfast
+    volumes:
+      - renderer_data:/data
+      - renderer_assets:/app/assets   # filled from the image on first start; add characters here later
+    networks:
+      - n8n_net
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 3g
+
+volumes:
+  renderer_data:
+  renderer_assets:
+
+networks:
+  n8n_net:
+    external: true
+    name: ck-flow_default

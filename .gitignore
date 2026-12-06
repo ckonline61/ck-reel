@@ -1,0 +1,8 @@
+.env
+*.env
+!.env.example
+renderer/data/
+__pycache__/
+*.pyc
+.pytest_cache/
+out/

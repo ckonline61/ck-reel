@@ -1,0 +1,5 @@
+fastapi==0.118.0
+starlette==0.48.0
+uvicorn==0.54.0
+pydantic==2.13.5
+pillow==13.0.0.post1

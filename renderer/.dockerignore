@@ -1,0 +1,7 @@
+data/
+tests/
+samples/
+scripts/
+__pycache__/
+*.pyc
+.env
