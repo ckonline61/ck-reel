@@ -136,6 +136,18 @@
     },
     {
       "parameters": {
+        "jsCode": "// right after download: the reel is on the input item, so its bytes can be read here\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'reel');\nreturn [{ json: { file_size: buf.length }, binary: $input.first().binary }];"
+      },
+      "name": "Reel size",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1430,
+        420
+      ]
+    },
+    {
+      "parameters": {
         "conditions": {
           "options": {
             "caseSensitive": true,
@@ -184,7 +196,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// carry the downloaded reel + its byte size along with the API response\nconst bin = $('Download reel').first().binary;\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'reel');\nreturn [{ json: { ...$json, file_size: buf.length }, binary: bin }];"
+        "jsCode": "// carry the downloaded reel + its byte size along with the API response\nconst r = $('Reel size').first();\nreturn [{ json: { ...$json, file_size: r.json.file_size }, binary: r.binary }];"
       },
       "name": "IG: attach video",
       "type": "n8n-nodes-base.code",
@@ -387,7 +399,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// carry the downloaded reel + its byte size along with the API response\nconst bin = $('Download reel').first().binary;\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'reel');\nreturn [{ json: { ...$json, file_size: buf.length }, binary: bin }];"
+        "jsCode": "// carry the downloaded reel + its byte size along with the API response\nconst r = $('Reel size').first();\nreturn [{ json: { ...$json, file_size: r.json.file_size }, binary: r.binary }];"
       },
       "name": "FB: attach video",
       "type": "n8n-nodes-base.code",
@@ -586,6 +598,17 @@
       ]
     },
     "Download reel": {
+      "main": [
+        [
+          {
+            "node": "Reel size",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reel size": {
       "main": [
         [
           {

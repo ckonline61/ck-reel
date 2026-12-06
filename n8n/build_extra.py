@@ -74,11 +74,16 @@ return [{ json: { page_id: p.id, page_name: p.name, page_token: p.access_token, 
   ig_username: (p.instagram_business_account || {}).username || '' } }];
 """
 
+REEL_SIZE = r"""
+// right after download: the reel is on the input item, so its bytes can be read here
+const buf = await this.helpers.getBinaryDataBuffer(0, 'reel');
+return [{ json: { file_size: buf.length }, binary: $input.first().binary }];
+"""
+
 ATTACH = r"""
 // carry the downloaded reel + its byte size along with the API response
-const bin = $('Download reel').first().binary;
-const buf = await this.helpers.getBinaryDataBuffer(0, 'reel');
-return [{ json: { ...$json, file_size: buf.length }, binary: bin }];
+const r = $('Reel size').first();
+return [{ json: { ...$json, file_size: r.json.file_size }, binary: r.binary }];
 """
 
 IG_STATUS = r"""
@@ -119,6 +124,7 @@ nodes = [
          "={{ $('Publish config').first().json.renderer }}/jobs/{{ $('Publish config').first().json.job_id }}/files/reel.mp4",
          auth="header", cred=RCRED,
          options={"response": {"response": {"responseFormat": "file", "outputPropertyName": "reel"}}}),
+    code("Reel size", [1430, 420], REEL_SIZE),
     if_node("Instagram on?", [1540, 300], "={{ $('Publish config').first().json.publish_instagram }}", "equals", "true"),
     # --- Instagram: container -> upload -> wait FINISHED -> publish
     http("IG: container", [1760, 200], "POST", G + "/{{ $('Pick page').first().json.ig_id }}/media",
@@ -161,7 +167,7 @@ link(conn, "Approved reel", ["Publish config"])
 link(conn, "Publish config", ["Scheduled?"])
 link(conn, "Scheduled?", ["Wait till slot"], ["Meta pages"])
 link(conn, "Wait till slot", ["Meta pages"])
-chain(conn, ["Meta pages", "Pick page", "Download reel", "Instagram on?"])
+chain(conn, ["Meta pages", "Pick page", "Download reel", "Reel size", "Instagram on?"])
 link(conn, "Instagram on?", ["IG: container"], ["Facebook on?"])
 chain(conn, ["IG: container", "IG: attach video", "IG: upload", "IG: wait 15s", "IG: status", "IG: ready?", "IG: finished?"])
 link(conn, "IG: finished?", ["IG: publish"], ["IG: wait 15s"])
