@@ -8,6 +8,7 @@ services:
       # public repo; Docker builds the image straight from GitHub (renderer folder)
       context: https://github.com/ckonline61/ck-reel.git#main:renderer
     image: ck-reel-renderer:1.0.0
+    pull_policy: build   # Hostinger's Deploy button builds instead of pulling
     container_name: ck-renderer
     restart: unless-stopped
     environment:
