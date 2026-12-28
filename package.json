@@ -1,0 +1,1 @@
+{"name":"ck-website","version":"1.0.0","private":true,"description":"CK Online Center website","scripts":{"start":"node server.js","test":"node --test"},"engines":{"node":">=22"}}

@@ -1,0 +1,65 @@
+# ckonlinecenter.com: अलग project, बाकी containers से जुड़ा नहीं।
+# REF = GitHub का पक्का commit। नया version लाने के लिए सिर्फ़ REF बदलकर deploy करें; पुराना REF डालने से वापस लौट सकते हैं।
+services:
+  web:
+    image: node:22-alpine
+    restart: unless-stopped
+    init: true
+    working_dir: /data
+    environment:
+      - REF=${REF}
+      - SETUP_CODE=${SETUP_CODE}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - DATA_DIR=/data/store
+      - PORT=8080
+      - TZ=Asia/Kolkata
+    # Code एक बार download होकर volume में रहता है, इसलिए restart के समय GitHub बंद हो तो भी site चलती है।
+    command:
+      - sh
+      - -ec
+      - |
+        A=/data/app/$$REF
+        get() {
+          rm -rf /data/tmp /data/tmp.tgz && mkdir -p /data/tmp /data/app &&
+          wget -q -T 60 -O /data/tmp.tgz "https://codeload.github.com/ckonline61/ck-reel/tar.gz/$$REF" &&
+          tar xzf /data/tmp.tgz -C /data/tmp --strip-components=1 && [ -f /data/tmp/server.js ] &&
+          rm -rf "$$A" && mv /data/tmp "$$A"
+        }
+        if [ ! -f "$$A/server.js" ] && ! get; then
+          echo "ERROR: version $$REF download nahi hua, purana chala rahe hain"
+          A=/data/app/$$(cat /data/last_ref)
+        fi
+        [ -f "$$A/server.js" ] && basename "$$A" > /data/last_ref
+        mkdir -p /data/store && chown -R node:node /data/store
+        exec su node -s /bin/sh -c "exec node $$A/server.js"
+    volumes:
+      - web_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging:
+      options: { max-size: "5m", max-file: "3" }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256m }
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.ckweb.rule=Host(`ckonlinecenter.com`)
+      - traefik.http.routers.ckweb.entrypoints=websecure
+      - traefik.http.routers.ckweb.tls.certresolver=letsencrypt
+      - traefik.http.routers.ckweb.service=ckweb
+      - traefik.http.services.ckweb.loadbalancer.server.port=8080
+      - traefik.http.routers.ckwww.rule=Host(`www.ckonlinecenter.com`)
+      - traefik.http.routers.ckwww.entrypoints=websecure
+      - traefik.http.routers.ckwww.tls.certresolver=letsencrypt
+      - traefik.http.routers.ckwww.service=ckweb
+      - traefik.http.routers.ckwww.middlewares=ckwww
+      - traefik.http.middlewares.ckwww.redirectregex.regex=^https?://www\.ckonlinecenter\.com/(.*)
+      - traefik.http.middlewares.ckwww.redirectregex.replacement=https://ckonlinecenter.com/$${1}
+      - traefik.http.middlewares.ckwww.redirectregex.permanent=true
+volumes:
+  web_data:
