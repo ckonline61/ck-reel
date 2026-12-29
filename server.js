@@ -31,18 +31,19 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     return running = F.run(store, { ...fetchOpts, sources: src }).then(rep => { if (rep.some(r => r.added)) store.update(prune); readAll(); return rep; }).catch(e => console.error('[bharti] जाँच रुकी:', e.message)).finally(() => { running = null; });
   }
   // नई भर्तियों की PDF एक-एक करके AI से पढ़वाना, फिर मिलते छात्रों को खबर
+  const busy = new Set(); // दो PDF एक साथ पढ़ी जाती हैं
   async function readLoop() {
     while (aiOn && Date.now() >= aiPause) {
       const day = istToday(), used = store.data.aiDay?.d === day ? store.data.aiDay.n : 0; if (used >= aiMax) return;
-      const j = J.waitAi(store.data)[0]; if (!j) return;
+      const j = J.waitAi(store.data).find(x => !busy.has(x.id)); if (!j) return; busy.add(j.id);
       store.update(d => { d.aiDay = { d: day, n: used + 1 }; });
-      const x = await aiAsk(j, j.try?.n || 0);
+      let x; try { x = await aiAsk(j, j.try?.n || 0); } finally { busy.delete(j.id); }
       store.update(d => { const y = d.jobs.find(q => q.id === j.id); if (!y || !y.auto) return; if (!x.retry) { J.apply(y, x); delete y.try; d.aiFail = 0; d.aiOk = Date.now(); } else { d.aiFail = Date.now(); d.aiWhy = x.why; if (x.net) { const t = y.try || { n: 0 }, net = (t.net || 0) + 1, since = t.since || Date.now(), own = net >= 3 && (d.aiOk || 0) > since; y.try = { n: t.n + (own ? 1 : 0), net: own ? 0 : net, since: own ? 0 : since, at: Date.now(), why: x.why }; return; } const lim = x.limit ? (y.try?.lim || 0) + 1 : 0; y.try = { n: (y.try?.n || 0) + (x.limit && lim < 3 ? 0 : 1), lim: lim < 3 ? lim : 0, at: Date.now(), why: x.why }; } });
       if (x.retry) { console.error('[AI] नहीं पढ़ी:', j.id, x.why); if (x.limit || x.net) { aiPause = Date.now() + (x.net ? 6e5 : 36e5); return; } }
       pushDay(); await new Promise(k => setTimeout(k, tgGap ? 5000 : 0));
     }
   }
-  const readAll = () => reading ||= readLoop().catch(e => console.error('[AI] रुकी:', e.message)).finally(() => { reading = null; });
+  const readAll = () => reading ||= Promise.all([readLoop(), tgGap ? readLoop() : null]).catch(e => console.error('[AI] रुकी:', e.message)).finally(() => { reading = null; });
   // छात्रों को खबर सुबह 8 से रात 9 के बीच
   const pushDay = (now = Date.now()) => { const h = new Date(now + 198e5).getUTCHours(); return h >= 8 && h < 21 ? pushAll() : null; };
   // मालिक को सार: सुबह 8 और शाम 6 के बाद, पहुँचने पर ही निशान; न पहुँचे तो 30 मिनट बाद फिर
@@ -218,6 +219,8 @@ if (require.main === module) {
   app.server.listen(process.env.PORT || 8080, () => console.log('CK website चालू है, port', process.env.PORT || 8080));
   // एक बार का बदलाव: पुरानी "मंज़ूरी बाकी" वाली सूचनाएँ नए नियम से चलें; गरियाबंद की पुरानी entries नई जगह से फिर आती हैं
   if (!app.store.data.v2) app.store.update(d => { d.v2 = 1; const old = new Set(d.jobs.filter(j => j.status === 'pending' && j.prev).map(j => j.prev)); d.jobs = d.jobs.filter(j => !(j.status === 'pending' && j.source === 'gariaband') && !(old.has(j.id) && j.source !== 'gariaband')); d.jobs.forEach(j => { if (j.status === 'rejected' && j.base) ((d.block ||= {})[j.base] ||= []).push({ id: j.id, url: j.url }); if (j.status === 'rejected' && j.source === 'gariaband') (d.blockUrl ||= []).push(j.url); if (j.source === 'gariaband' && j.status === 'approved') j.dist = 'गरियाबंद'; }); d.jobs.forEach(j => { if (j.status === 'pending') Object.assign(j, { status: 'approved', auto: 1, siteLast: j.last, files: /\.pdf($|\?)/i.test(j.url) && F.gov(j.url) ? [j.url] : [] }); }); delete d.sources.gariaband; });
+  // छाँटने का नियम सुधरे तो बिना पढ़ी सूचनाएँ नए नियम से फिर छँटती हैं
+  app.store.update(d => d.jobs.forEach(j => { if (!j.auto || j.ai || !j.dist) return; const v = F.look(j.title, j.desc); j.kind = v === 'new' ? 'new' : 'other'; j.maybe = v === 'maybe' ? 1 : 0; }));
   const safe = (n, f) => { try { const x = f(); if (x?.catch) x.catch(e => console.error('[tick]', n, e.message)); } catch (e) { console.error('[tick]', n, e.message); } };
   const tick = () => {
     safe('order', app.tell); safe('push', () => app.pushDay()); safe('check', () => app.check(false)); safe('ai', app.readAll); safe('digest', () => app.digest());

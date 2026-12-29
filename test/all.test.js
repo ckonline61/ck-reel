@@ -151,3 +151,13 @@ t('एक PDF पर n8n बार-बार 500 दे: बाकी PDF फि
   const done = [], s = await aiBoot(async j => j.id === 'bad' ? { retry: true, net: true, why: 'HTTP 500' } : (done.push(j.id), AI.tidy(good(), j))); s.store.update(d => { ['bad', 'p1', 'p2'].forEach((id, i) => d.jobs.push({ ...base(), id, last: near(5 + i), siteLast: near(5 + i) })); });
   const real = Date.now; let add = 0; Date.now = () => real() + add; try { for (let i = 0; i < 4; i++) { await s.readAll(); add += 7e5; } } finally { Date.now = real; } A.deepEqual(done.sort(), ['p1', 'p2']); A.ok(s.store.data.jobs.find(j => j.id === 'bad').try);
 });
+
+t('भर्ती page पर पड़ी दूसरी चीज़ें भर्ती नहीं बनतीं; गोल-मोल शीर्षक AI तय करता है', () => {
+  for (const [a, b, w] of [['राज्य वीरता पुरुस्कार हेतु आवेदन का आमंत्रण', '', 'other'], ['कार्यालय अनविभागीय अधिकारी राजस्व एवं भू अर्जन अधिकारी भोपालपटनम', 'x', 'other'], ['अतिरिक्त कक्ष निर्माण कार्य की द्वितीय ऑनलाइन निविदा।', '', 'other'], ['कार्यालय जिला पंचायत', 'मनरेगा में तकनीकी सहायक के रिक्त पद पर भर्ती', 'new'], ['कार्यालय जिला पंचायत', 'सूचना', 'maybe'], ['कार्यालय जिला पंचायत', 'पात्र अपात्र सूची एवं दावा आपत्ति', 'maybe'], ['ग्राम रोजगार सहायक के 33 पदों पर भर्ती', '', 'new'], ['प्रेस विज्ञप्ति वॉक-इन-इंटरव्ययू', '', 'new'], ['भू अर्जन कार्यालय में लिपिक की भर्ती', '', 'new']]) A.equal(F.look(a, b), w, a);
+});
+t('Gemini व्यस्त हो तो दूसरा model; Google PDF न खोल पाए तो हम लाकर भेजते हैं', async () => {
+  const c = JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(good()) }] } }] }), log = [], run = f => AI.ask(base(), 0, 'https://x/h', async (u, o) => { if (u === 'https://x/h') { const b = JSON.parse(o.body); log.push(b.model + (b.request.contents[0].parts[0].inline_data ? '+pdf' : '')); return new Response(f(log.length)); } return new Response(f(0)); });
+  A.ok((await run(n => n === 1 ? '{"error":{"message":"503 - high demand"}}' : c)).ok); A.deepEqual(log, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']); log.length = 0;
+  A.ok((await run(n => n === 1 ? '{"error":{"message":"400 - Cannot fetch content from the provided URL"}}' : n ? c : '%PDF-1.4 x')).ok); A.deepEqual(log, ['gemini-3.8-flash', 'gemini-3.8-flash+pdf']); log.length = 0;
+  A.match((await run(n => n ? '{"error":{"message":"400 - Cannot fetch content"}}' : '<html>')).why, /PDF नहीं/); log.length = 0; A.ok((await run(() => '{"error":{"message":"503 - high demand"}}')).retry); A.equal(log.length, 2);
+});
