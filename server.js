@@ -19,7 +19,7 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
   // नए order की खबर: पहुँचने के बाद ही निशान लगता है, नहीं तो अगली बार फिर जाती है।
   function tell() {
     const list = store.data.orders.filter(o => !o.told && o.status === 'new'); if (!notifyOn || !list.length || telling) return telling;
-    return telling = orderNotifyFn(list.map(o => ({ id: o.id, name: O.nameOf(o), district: o.district }))).then(ok => { store.update(d => { if (ok) { const s = new Set(list.map(o => o.id)); d.orders.forEach(o => { if (s.has(o.id)) o.told = 1; }); d.notifyFail = 0; } else d.notifyFail = Date.now(); }); }).catch(e => console.error('[order] खबर नहीं गई:', e.message)).finally(() => { telling = null; });
+    return telling = orderNotifyFn(list.map(o => ({ id: o.id, name: O.nameOf(o), district: o.district, customer: o.name, phone: o.phone, msg: o.msg }))).then(ok => { store.update(d => { if (ok) { const s = new Set(list.map(o => o.id)); d.orders.forEach(o => { if (s.has(o.id)) o.told = 1; }); d.notifyFail = 0; } else d.notifyFail = Date.now(); }); }).catch(e => console.error('[order] खबर नहीं गई:', e.message)).finally(() => { telling = null; });
   }
   const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim().replace(/^((?:[\da-f]*:){4}).*$/i, '$1'); // Traefik असली IP आखिर में जोड़ता है; IPv6 में पूरा /64 एक
   const foreign = req => { const o = req.headers.origin; if (!o || o === 'null') return false; try { return new URL(o).host !== req.headers.host; } catch { return true; } };

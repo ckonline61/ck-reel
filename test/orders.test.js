@@ -42,8 +42,8 @@ t('Bot, दूसरी site और बहुत सारे order रुकत
   let r; for (let i = 0; i < 8; i++) r = await s.post('/order', { ...good, msg: 'x' + i }); A.equal(r.status, 429); A.ok((await r.text()).includes('wa.me')); A.equal(s.store.data.orders.length, 6);
 });
 t('पुराने order हटते हैं, चालू वाले नहीं', () => { const D = 864e5, n = Date.now(), d = { orders: [{ id: 'a', status: 'done', upd: n - 91 * D }, { id: 'b', status: 'done', upd: n - 89 * D }, { id: 'c', status: 'work', upd: n - 100 * D }, { id: 'd', status: 'new', upd: n - 181 * D }] }; O.clean(d, n); A.deepEqual(d.orders.map(o => o.id), ['b', 'c']); });
-t('Telegram: fail हो तो दोबारा, पहुँचे तो एक बार; नाम और number नहीं जाते', async () => {
-  let ok = false; const got = [], s = await boot({ notifyOn: true, orderNotifyFn: async l => { got.push(JSON.stringify(l)); return ok; } }); await s.post('/order', good); await new Promise(r => setTimeout(r, 30)); A.ok(s.store.data.notifyFail); ok = true; await s.tell(); await s.tell(); A.equal(got.length, 2); A.ok(!got[0].includes('राम') && !got[0].includes('98765')); A.equal(await notifyOrders([], {}), false);
+t('Telegram: fail हो तो दोबारा, पहुँचे तो एक बार; ग्राहक की जानकारी साथ जाती है', async () => {
+  let ok = false; const got = [], s = await boot({ notifyOn: true, orderNotifyFn: async l => { got.push(JSON.stringify(l)); return ok; } }); await s.post('/order', good); await new Promise(r => setTimeout(r, 30)); A.ok(s.store.data.notifyFail); ok = true; await s.tell(); await s.tell(); A.equal(got.length, 2); A.ok(got[0].includes('राम साहू') && got[0].includes('9876543210')); A.equal(await notifyOrders([], {}), false);
 });
 t('पुराने version का data (orders के बिना) खुलता है और order लेता है', async () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cko-')); fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({ version: 1, jobs: [], seen: {}, sources: {}, auth: null })); const s = await boot({ dir }); A.equal((await s.post('/order', good)).status, 303); });
 t('तस्वीरें: न आएँ तो page पूरा, आएँ तो दिखें, आधी file स्वीकार नहीं', async () => {
@@ -76,9 +76,16 @@ t('स्थिति देखना: गलत number वालों से �
 });
 
 t('n8n webhook: पहुँचने का सबूत मिले तभी "पहुँचा"; n8n बंद, गलत जवाब या redirect पर दोबारा कोशिश', async () => {
-  const env = { ALERT_WEBHOOK: 'https://n.example/webhook/x' }, L = [{ id: 'CK1', name: 'PAN', district: 'रायपुर' }]; let n = 0, sent;
+  const env = { ALERT_WEBHOOK: 'https://n.example/webhook/x' }, L = [{ id: 'CK1', name: 'PAN', district: 'रायपुर', customer: 'राम', phone: '9876543210', msg: '' }]; let n = 0, sent;
   A.equal(await notifyOrders(L, env, async (u, o) => { n++; sent = JSON.parse(o.body); A.equal(u, env.ALERT_WEBHOOK); return n < 3 ? new Response('x', { status: 502 }) : new Response('{"ok":true,"result":{"message_id": 77}}'); }, 1), true); A.equal(n, 3); A.ok(sent.text.includes('CK1') && sent.text.includes('/admin/orders'));
   for (const r of ['{"message":"Workflow was started"}', '<html>', '']) A.equal(await notifyOrders(L, env, async () => new Response(r), 1), false);
   A.equal(await notifyOrders(L, env, async () => { throw new TypeError('down'); }, 1), false); A.equal(await notifyOrders(L, { ALERT_WEBHOOK: 'http://unsafe' }, async () => { throw new Error('नहीं बुलाना था'); }, 1), false);
 });
 t('खबर न पहुँचे तो admin में दिखता है और order "नया" ही रहता है', async () => { const s = await boot({ notifyOn: true, orderNotifyFn: async () => false }), c = await s.setup(); await s.post('/order', good); await new Promise(r => setTimeout(r, 40)); A.ok((await (await s.get('/admin/orders')).text()).includes('Telegram पर खबर नहीं पहुँच रही')); A.ok(!s.store.data.orders[0].told && c); });
+
+t('Telegram message: call और WhatsApp का number, खाली बात नहीं, बहुत सारे लंबे order भी सीमा में, आधार नहीं', async () => {
+  const { orderText } = require('../lib/notify'), o = { id: 'CKABC234', name: 'GST', district: 'मोहला-मानपुर-अंबागढ़ चौकी', customer: 'राम', phone: '9876543210', msg: '' };
+  const a = orderText([o]); for (const x of ['ग्राहक: राम', '+919876543210', 'https://wa.me/919876543210', 'CKABC234', '/admin/orders']) A.ok(a.includes(x), x); A.ok(!a.includes('बात:')); A.ok(orderText([{ ...o, msg: 'नाम गलत है' }]).includes('बात: नाम गलत है'));
+  const big = orderText(Array(300).fill({ ...o, customer: '😀'.repeat(80), msg: 'क'.repeat(500) })); A.ok(big.length < 3500, String(big.length)); A.ok(big.includes('और 292') && big.endsWith('/admin/orders') && big.isWellFormed());
+  let got; const s = await boot({ notifyOn: true, orderNotifyFn: async l => { got = orderText(l); return true; } }); await s.post('/order', { ...good, msg: 'आधार 2345 6789 0123' }); A.ok(got.includes('राम साहू') && !got.includes('6789'));
+});
