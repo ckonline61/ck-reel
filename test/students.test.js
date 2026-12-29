@@ -1,5 +1,5 @@
 'use strict';
-process.env.TELEGRAM_BOT_TOKEN = ''; process.env.ALERT_WEBHOOK = ''; process.env.BHARTI_WEBHOOK = '';
+process.env.TELEGRAM_BOT_TOKEN = ''; process.env.ALERT_WEBHOOK = ''; process.env.BHARTI_WEBHOOK = ''; process.env.AI_WEBHOOK = '';
 const t = require('node:test'), A = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 const { createApp } = require('../server'), U = require('../lib/subs'), { istToday } = require('../lib/util');
 const CODE = 'setup-code-1234567890', PW = 'bahut-lamba-password', HOOK = 'https://n8n.example/webhook/x', open = new Set(), Y = U.thisYear();
@@ -78,4 +78,4 @@ t('हटाकर वापस लाई भर्ती अपने आप �
   A.match(await (await s.post('/admin/alert', { csrf: c, id: 'j1', edu: '8', again: '1' })).text(), />1 छात्रों/); await s.post('/admin/alert', { csrf: c, id: 'j1', edu: '8', again: '1', sure: '1', v: '1' }); await s.post('/admin/alert', { csrf: c, id: 'j1', edu: '8', again: '1', sure: '1', v: '1' }); await s.pushAll(); A.equal(s.sent.length, 2); A.match(s.sent[1][1], /बदली हुई/);
   await s.join(555002, { phone: '9876543222' }); await s.pushAll(); const n = s.sent.length; await s.post('/admin/reject', { csrf: c, id: 'j1' }); await s.post('/admin/restore', { csrf: c, id: 'j1' }); await s.post('/admin/approve', v); await s.join(555003, { phone: '9876543333' }); await s.pushAll(); A.equal(s.sent.length, n);
 });
-t('Docker की settings में हर ज़रूरी नाम है', () => { const y = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8'); for (const k of ['REF', 'SETUP_CODE', 'ALERT_WEBHOOK', 'BHARTI_WEBHOOK']) A.ok(y.includes(`- ${k}=\${${k}`), k); });
+t('Docker की settings में हर ज़रूरी नाम है', () => { const y = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8'); for (const k of ['REF', 'SETUP_CODE', 'ALERT_WEBHOOK', 'BHARTI_WEBHOOK', 'AI_WEBHOOK']) A.ok(y.includes(`- ${k}=\${${k}`), k); });

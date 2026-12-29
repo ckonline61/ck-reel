@@ -1,6 +1,6 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { Store } = require('./lib/store'), { Auth } = require('./lib/auth'), F = require('./lib/fetcher'), P = require('./lib/pages'), AP = require('./lib/admin-pages'), O = require('./lib/orders'), U = require('./lib/subs'), SP = require('./lib/student-pages'), { Photos } = require('./lib/photos');
+const { Store } = require('./lib/store'), { Auth } = require('./lib/auth'), F = require('./lib/fetcher'), P = require('./lib/pages'), AP = require('./lib/admin-pages'), O = require('./lib/orders'), U = require('./lib/subs'), SP = require('./lib/student-pages'), JP = require('./lib/job-pages'), J = require('./lib/jobs'), AI = require('./lib/ai'), D = require('./lib/districts'), { Photos } = require('./lib/photos');
 const { bySlug } = require('./lib/services'), S = require('./lib/site'), { validDate, istToday } = require('./lib/util'), { notify, notifyOrders, configured } = require('./lib/notify');
 
 const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.webp': 'image/webp', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' };
@@ -11,8 +11,8 @@ const HEAD = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'strict-transport-security': 'max-age=15552000', 'permissions-policy': 'camera=(), microphone=(), geolocation=()',
 };
 
-function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn = notify, notifyOn = configured(), orderNotifyFn = notifyOrders, photoFetch, tgHook = U.hook(), tgSend = U.sendTg, tgGap = 60 }) {
-  const store = new Store(dataDir), auth = new Auth(store, setupCode); let running = null, telling = null, pushing = null; const tgPath = tgHook ? '/tg/' + U.secret(tgHook) : ''; const photos = new Photos(dataDir, photoFetch); P.usePhotos(photos);
+function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn = notify, notifyOn = configured(), orderNotifyFn = notifyOrders, photoFetch, tgHook = U.hook(), tgSend = U.sendTg, tgGap = 60, aiOn = !!AI.hook(), aiAsk = AI.ask, aiMax = 120 }) {
+  const store = new Store(dataDir), auth = new Auth(store, setupCode); let running = null, telling = null, pushing = null, reading = null, aiPause = 0; const tgPath = tgHook ? '/tg/' + U.secret(tgHook) : ''; const photos = new Photos(dataDir, photoFetch); P.usePhotos(photos);
   // एक IP से बहुत सारी कोशिशें रोकना। Mobile network पर कई लोग एक IP से आते हैं, इसलिए सीमा खुली रखी है।
   const hits = new Map();
   function over(k, max, ms) { const now = Date.now(); if (hits.size > 5000) for (const [a, v] of hits) if (now > v.end) hits.delete(a); let v = hits.get(k); if (!v || now > v.end) hits.set(k, v = { n: 0, end: now + ms }); return ++v.n > max; }
@@ -22,21 +22,35 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     return telling = orderNotifyFn(list.map(o => ({ id: o.id, name: O.nameOf(o), district: o.district, customer: o.name, phone: o.phone, msg: o.msg }))).then(ok => { store.update(d => { if (ok) { const s = new Set(list.map(o => o.id)); d.orders.forEach(o => { if (s.has(o.id)) o.told = 1; }); d.notifyFail = 0; } else d.notifyFail = Date.now(); }); }).catch(e => console.error('[order] खबर नहीं गई:', e.message)).finally(() => { telling = null; });
   }
   // मंज़ूर की हुई भर्ती की खबर छात्रों को; एक समय पर एक ही भेजना चलता है
-  const pushAll = () => { if (!tgHook || !store.data.subs.length) return pushing; return pushing ||= U.push(store, tgSend, tgGap).catch(e => console.error('[छात्र खबर] रुकी:', e.message)).finally(() => { pushing = null; }); };
+  const pushAll = only => { if (!tgHook || !store.data.subs.length) return pushing; return pushing ||= U.push(store, tgSend, tgGap, only).catch(e => console.error('[छात्र खबर] रुकी:', e.message)).finally(() => { pushing = null; }); };
   const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim().replace(/^((?:[\da-f]*:){4}).*$/i, '$1'); // Traefik असली IP आखिर में जोड़ता है; IPv6 में पूरा /64 एक
   const foreign = req => { const o = req.headers.origin; if (!o || o === 'null') return false; try { return new URL(o).host !== req.headers.host; } catch { return true; } };
-  function check() {
-    return running ||= F.run(store, fetchOpts).then(async rep => {
-      // Telegram का निशान message पहुँचने के बाद ही लगता है; fail हो तो अगली जाँच फिर कोशिश करती है।
-      const wait = store.data.jobs.filter(j => j.status === 'pending' && j.kind === 'new' && !j.told);
-      const today = store.data.lastNotify && istToday(store.data.lastNotify) === istToday();
-      const other = store.data.jobs.filter(j => j.status === 'pending' && j.kind === 'other').length;
-      if (!wait.length && today) return rep;
-      const sent = await notifyFn(rep, wait, other);
-      if (!sent) { if (notifyOn) store.update(d => { d.notifyFail = Date.now(); }); return rep; }
-      store.update(d => { d.lastNotify = Date.now(); d.notifyFail = 0; const s = new Set(wait.map(j => j.id)); d.jobs.forEach(j => { if (s.has(j.id)) j.told = 1; }); });
-      return rep;
-    }).catch(e => console.error('[bharti] जाँच रुकी:', e.message)).finally(() => { running = null; });
+  // कौन सी site देखनी है, यह समय और पिछले नतीजे से तय होता है; force = admin का "अभी जाँच करें"
+  function check(force = true) {
+    if (running) return running; const src = force ? fetchOpts.sources || F.SOURCES : F.dueList(store.data, Date.now(), fetchOpts.sources); if (!src.length) return null;
+    return running = F.run(store, { ...fetchOpts, sources: src }).then(rep => { if (rep.some(r => r.added)) store.update(prune); readAll(); return rep; }).catch(e => console.error('[bharti] जाँच रुकी:', e.message)).finally(() => { running = null; });
+  }
+  // नई भर्तियों की PDF एक-एक करके AI से पढ़वाना, फिर मिलते छात्रों को खबर
+  async function readLoop() {
+    while (aiOn && Date.now() >= aiPause) {
+      const day = istToday(), used = store.data.aiDay?.d === day ? store.data.aiDay.n : 0; if (used >= aiMax) return;
+      const j = J.waitAi(store.data)[0]; if (!j) return;
+      store.update(d => { d.aiDay = { d: day, n: used + 1 }; });
+      const x = await aiAsk(j, j.try?.n || 0);
+      store.update(d => { const y = d.jobs.find(q => q.id === j.id); if (!y || !y.auto) return; if (!x.retry) { J.apply(y, x); delete y.try; d.aiFail = 0; d.aiOk = Date.now(); } else { d.aiFail = Date.now(); d.aiWhy = x.why; if (x.net) { const t = y.try || { n: 0 }, net = (t.net || 0) + 1, since = t.since || Date.now(), own = net >= 3 && (d.aiOk || 0) > since; y.try = { n: t.n + (own ? 1 : 0), net: own ? 0 : net, since: own ? 0 : since, at: Date.now(), why: x.why }; return; } const lim = x.limit ? (y.try?.lim || 0) + 1 : 0; y.try = { n: (y.try?.n || 0) + (x.limit && lim < 3 ? 0 : 1), lim: lim < 3 ? lim : 0, at: Date.now(), why: x.why }; } });
+      if (x.retry) { console.error('[AI] नहीं पढ़ी:', j.id, x.why); if (x.limit || x.net) { aiPause = Date.now() + (x.net ? 6e5 : 36e5); return; } }
+      pushDay(); await new Promise(k => setTimeout(k, tgGap ? 5000 : 0));
+    }
+  }
+  const readAll = () => reading ||= readLoop().catch(e => console.error('[AI] रुकी:', e.message)).finally(() => { reading = null; });
+  // छात्रों को खबर सुबह 8 से रात 9 के बीच
+  const pushDay = (now = Date.now()) => { const h = new Date(now + 198e5).getUTCHours(); return h >= 8 && h < 21 ? pushAll() : null; };
+  // मालिक को सार: सुबह 8 और शाम 6 के बाद, पहुँचने पर ही निशान; न पहुँचे तो 30 मिनट बाद फिर
+  async function digest(now = Date.now()) {
+    const h = new Date(now + 198e5).getUTCHours(), slot = h < 8 ? '' : istToday(now) + (h < 18 ? 'a' : 'b'), d = store.data; if (!slot || d.digest === slot || !d.lastRun || running || (d.notifyFail && now - d.notifyFail < 18e5)) return;
+    const fresh = d.jobs.filter(j => j.auto && !j.told && J.shown(j)), list = fresh.filter(j => j.kind !== 'other'), all = J.vacs(d.jobs).filter(j => j.auto), sum = d.jobs.reduce((n, j) => n + (j.alert?.sent || 0), 0);
+    const ok = await notifyFn({ when: h < 18 ? 'सुबह' : 'शाम', list, notes: fresh.length - list.length, sent: Math.max(0, sum - (d.sentSeen || 0)), unread: all.filter(j => !j.ai && j.files?.length && !(j.try?.n >= 4)).length, ask: J.toCheck(d).length, bad: F.SOURCES.filter(s => d.sources[s.id]?.ok === false).map(s => s.name) });
+    store.update(x => { if (!ok) { if (notifyOn) x.notifyFail = now; else x.digest = slot; return; } x.digest = slot; x.sentSeen = sum; x.notifyFail = 0; x.lastNotify = now; const s = new Set(fresh.map(j => j.id)); x.jobs.forEach(j => { if (s.has(j.id)) j.told = 1; }); });
   }
   // एक ही नाम के कई checkbox (ids) comma से जुड़ जाते हैं
   const form = s => { const u = new URLSearchParams(s), o = Object.fromEntries(u); for (const k of ['ids', 'x']) if (u.has(k)) o[k] = u.getAll(k).join(','); return o; };
@@ -51,29 +65,35 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
 
     if (!isPost) {
       if (files[p]) { const f = files[p]; return send(200, f.body, { 'content-type': f.type, 'cache-control': p.startsWith('/fonts') || u.search ? 'public, max-age=31536000, immutable' : 'public, max-age=86400' }); }
-      if (p === '/') return send(200, P.home(store.data.jobs));
+      if (p === '/') return send(200, P.home(J.vacs(store.data.jobs)));
       if (p === '/sewayen') return send(200, P.servicesPage());
       if (p.startsWith('/sewayen/') && Object.hasOwn(bySlug, p.slice(9))) return send(200, P.servicePage(bySlug[p.slice(9)]));
       if (p === '/ghar-baithe') return send(200, P.remotePage());
-      if (p === '/order') { const s = u.searchParams.get('s') || '', j = P.live(store.data.jobs).find(x => x.id === u.searchParams.get('j')); return send(200, P.orderPage({ service: Object.hasOwn(bySlug, s) || s === 'other' ? s : '' }, '', j)); }
+      if (p === '/order') { const s = u.searchParams.get('s') || '', j = J.vacs(store.data.jobs).find(x => x.id === u.searchParams.get('j')); return send(200, P.orderPage({ service: Object.hasOwn(bySlug, s) || s === 'other' ? s : '' }, '', j)); }
       if (p === '/order-status') return send(200, P.statusPage());
       if (p.startsWith('/order/')) { const o = O.byKey(store, p.slice(7), u.searchParams.get('k')); return o ? send(200, P.orderView(o, u.searchParams.has('new')), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }) : go('/order-status'); }
       if (p.startsWith('/photo/')) { const b = photos.get(p.slice(7)); return b ? send(200, b, { 'content-type': 'image/webp', 'cache-control': 'public, max-age=2592000' }) : send(404, '', { 'cache-control': 'no-store' }); }
       if (p === '/llms.txt') return send(200, P.llms(), { 'content-type': 'text/plain; charset=utf-8' });
-      if (p === '/bharti') return send(200, P.jobsPage(store.data.jobs));
+      if (p === '/bharti' || p.startsWith('/bharti/')) {
+        const q = u.searchParams.get('d'), e = u.searchParams.get('e'), edu = Object.hasOwn(U.EDU, e || '') ? e : '', slug = p.slice(8);
+        if (!slug && q !== null) return go('/bharti' + (Object.hasOwn(D.bySlug, q) ? '/' + q : '') + (edu ? '?e=' + edu : '')); // फॉर्म से सीधे जिले के page पर
+        if (slug && !Object.hasOwn(D.bySlug, slug)) return go('/bharti');
+        return send(200, JP.jobsPage(store.data, slug ? D.bySlug[slug] : null, edu));
+      }
+      if (p.startsWith('/naukri/')) { const j = store.data.jobs.find(x => x.id === p.slice(8) && x.kind !== 'other' && x.status === 'approved'), was = store.data.jobs.find(x => x.id === p.slice(8) && x.to); if (!j && was) { res.writeHead(301, { ...HEAD, location: '/naukri/' + was.to, 'cache-control': 'public, max-age=3600' }); return res.end(); } return j ? send(J.shown(j) ? 200 : 410, JP.jobPage(j)) : send(404, P.errorPage('यह भर्ती अब यहाँ नहीं है', 'इसकी आखिरी तारीख निकल गई होगी या सूचना हटा ली गई है।')); }
       if (p === '/resume') return send(200, SP.resumePage());
       if (p === '/khabar') return send(200, SP.khabarPage({}, '', !!tgHook));
       if (p.startsWith('/khabar/')) { const s = U.byKey(store, p.slice(8), u.searchParams.get('k')); return s ? send(200, SP.subView(s), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }) : go('/khabar'); }
       if (p === '/sampark') return send(200, P.contactPage());
       if (p === '/privacy') return send(200, P.privacyPage());
-      if (p === '/sitemap.xml') return send(200, P.sitemap(), { 'content-type': 'application/xml; charset=utf-8' });
+      if (p === '/sitemap.xml') return send(200, P.sitemap(JP.links(store.data)), { 'content-type': 'application/xml; charset=utf-8' });
       if (p === '/robots.txt') return send(200, `User-agent: *\nDisallow: /admin\nDisallow: /order/\nDisallow: /khabar/\nSitemap: ${S.origin}/sitemap.xml\n`, { 'content-type': 'text/plain; charset=utf-8' });
       if (p === '/healthz') return send(200, 'ok', { 'content-type': 'text/plain', 'cache-control': 'no-store' });
     }
     // Telegram bot का message, n8n के रास्ते। पता गुप्त है और सिर्फ़ n8n को पता है।
     if (isPost && tgPath && p === tgPath) {
       const b = await body(req, JSON.parse), before = store.data.subs, text = U.reply(store, b?.chat, String(b?.text ?? '').slice(0, 500));
-      if (store.data.subs !== before) setTimeout(pushAll, 3000).unref(); // पहले "चालू हो गई" पहुँचे, फिर भर्तियाँ
+      if (store.data.subs !== before) setTimeout(() => pushAll({ chat: String(b.chat) }), 3000).unref(); // पहले "चालू हो गई" पहुँचे, फिर सिर्फ़ इसी छात्र की भर्तियाँ
       return send(200, JSON.stringify({ text }), { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     }
     if (isPost && (p === '/khabar' || p === '/khabar-hatao')) return student(req, p, send, go);
@@ -117,13 +137,13 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     const ip = ipOf(req);
     const tok = /(?:^|;\s*)ck=([^;]+)/.exec(req.headers.cookie || '')?.[1], inside = auth.valid(tok);
     const cookie = (v, age) => ({ 'set-cookie': `ck=${v}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}` });
-    const show = (m, bad, code = 200, draft = null) => send(code, AP.adminPage(store.data, auth.csrf(tok), m, bad, !!running, F.SOURCES, notifyOn, draft));
-    const OK = { achg: 'बदलाव save हो गया। ध्यान दें: इस भर्ती की पुरानी जानकारी छात्रों को Telegram पर जा चुकी है। तारीख या link बदला हो तो नीचे "खबर की शर्त बदलें" से दोबारा भेजें।', add: 'भर्ती website पर आ गई।', approve: 'भर्ती website पर दिख रही है।', reject: 'हटा दी गई। गलती से हटी हो तो नीचे "हटाई हुई" से वापस लाएँ।', restore: 'वापस मंज़ूरी वाली सूची में आ गई।', run: 'जाँच शुरू हो गई।', order: 'Order save हो गया।', odel: 'चुने हुए order हमेशा के लिए हटा दिए गए।', onone: 'कोई order चुना नहीं गया था, कुछ नहीं हटा।', alert: 'खबर भेजना शुरू हो गया। कितनों को पहुँची, यह नीचे भर्ती के साथ दिखेगा।', astop: 'इस भर्ती की खबर रोक दी गई। जिन्हें जा चुकी है, उनसे वापस नहीं होगी।', sdel: 'छात्र की जानकारी हटा दी गई।' };
+    const show = (m, bad, code = 200, draft = null) => send(code, AP.adminPage(store.data, auth.csrf(tok), m, bad, !!running, fetchOpts.sources || F.SOURCES, notifyOn, draft, { aiOn }));
+    const OK = { achg: 'बदलाव save हो गया। ध्यान दें: इस भर्ती की पुरानी जानकारी छात्रों को Telegram पर जा चुकी है। तारीख या link बदला हो तो नीचे "खबर की शर्त बदलें" से दोबारा भेजें।', add: 'भर्ती website पर आ गई।', approve: 'भर्ती website पर दिख रही है।', reject: 'हटा दी गई। गलती से हटी हो तो नीचे "हटाई हुई" से वापस लाएँ।', restore: 'वापस website पर आ गई।', run: 'जाँच शुरू हो गई। सभी sites देखने में 1-2 मिनट लगते हैं।', order: 'Order save हो गया।', odel: 'चुने हुए order हमेशा के लिए हटा दिए गए।', onone: 'कोई order चुना नहीं गया था, कुछ नहीं हटा।', alert: 'खबर भेजना शुरू हो गया। कितनों को पहुँची, यह नीचे भर्ती के साथ दिखेगा।', astop: 'इस भर्ती की खबर रोक दी गई। जिन्हें जा चुकी है, उनसे वापस नहीं होगी।', sdel: 'छात्र की जानकारी हटा दी गई।' };
     if (!isPost) {
       if (p === '/admin/setup') return auth.setupOpen() ? send(200, AP.setupPage(u.searchParams.get('code') || '')) : go('/admin');
       if (p === '/admin/orders' && inside) return send(200, AP.ordersPage(store.data, auth.csrf(tok), OK[u.searchParams.get('ok')], false, { q: (u.searchParams.get('q') || '').slice(0, 80), show: u.searchParams.get('show') || '', page: Math.max(1, parseInt(u.searchParams.get('page'), 10) || 1), notifyOn }));
       if (p === '/admin/chhatra' && inside) return send(200, AP.studentsPage(store.data, auth.csrf(tok), OK[u.searchParams.get('ok')], (u.searchParams.get('q') || '').slice(0, 60), !!tgHook));
-      if (p === '/admin/alert' && inside) { const j = P.live(store.data.jobs).find(x => x.id === u.searchParams.get('id')); return j ? send(200, AP.alertPage(store.data, j, auth.csrf(tok))) : go('/admin'); }
+      if (p === '/admin/alert' && inside) { const j = J.vacs(store.data.jobs).filter(j => j.last).find(x => x.id === u.searchParams.get('id')); return j ? send(200, AP.alertPage(store.data, j, auth.csrf(tok))) : go('/admin'); }
       if (p !== '/admin' && p !== '/admin/orders') return go('/admin');
       if (inside) return show(OK[u.searchParams.get('ok')]);
       return send(200, AP.loginPage(auth.hasPassword() ? '' : 'अभी password नहीं बना है। Setup वाला link खोलें।'));
@@ -155,16 +175,16 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     if (p === '/admin/student-delete') { store.update(d => { d.subs = d.subs.filter(s => s.id !== b.id); }, true); return go('/admin/chhatra?ok=sdel'); }
     if (p === '/admin/alert-stop') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j?.alert) j.alert.on = false; }); return go('/admin?ok=astop'); }
     if (p === '/admin/alert') {
-      const j = P.live(store.data.jobs).find(x => x.id === b.id); if (!j) return show('यह भर्ती अब website पर चालू नहीं है।', true, 404);
+      const j = J.vacs(store.data.jobs).filter(j => j.last).find(x => x.id === b.id); if (!j) return show('यह भर्ती अब website पर चालू नहीं है।', true, 404);
       const { a, err } = U.readAlert(b);
       const stale = b.sure === '1' && String(j.alert?.at || 0) !== b.v;
       if (stale) return go('/admin?ok=alert'); // button दो बार दबा: पहली बार वाला ही चलता है
       if (err || !tgHook || b.sure !== '1') return send(err ? 400 : 200, AP.alertPage(store.data, j, auth.csrf(tok), a, err || (tgHook ? '' : 'Telegram bot अभी जुड़ा नहीं है।'), b.again === '1'));
-      store.update(d => { const x = d.jobs.find(q => q.id === j.id); const again = b.again === '1' && (x.alert?.sent || x.alert?.unsure); x.alert = { ...a, on: true, at: Date.now(), sent: again ? 0 : x.alert?.sent || 0, fix: !!again || !!x.alert?.fix, rev: (x.alert?.rev || 0) + (again ? 1 : 0) }; if (again) d.subs.forEach(s => { delete s.got[j.id]; if (s.un) delete s.un[j.id]; }); }); pushAll(); return go('/admin?ok=alert');
+      store.update(d => { const x = d.jobs.find(q => q.id === j.id); const again = b.again === '1' && (x.alert?.sent || x.alert?.unsure); x.alert = { ...a, on: true, at: Date.now(), sent: again ? 0 : x.alert?.sent || 0, fix: !!again || !!x.alert?.fix, rev: (x.alert?.rev || 0) + (again ? 1 : 0) }; if (again) d.subs.forEach(s => { delete s.got[j.id]; if (s.un) delete s.un[j.id]; }); }); pushAll({ job: j.id }); return go('/admin?ok=alert');
     }
     if (p === '/admin/run') { check(); return go('/admin?ok=run'); }
-    if (p === '/admin/reject') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j) { j.status = 'rejected'; j.gone = Date.now(); if (j.alert) j.alert.on = false; } prune(d); }); return go('/admin?ok=reject'); }
-    if (p === '/admin/restore') { store.update(d => { const j = d.jobs.find(x => x.id === b.id && x.status === 'rejected'); if (j) j.status = 'pending'; }); return go('/admin?ok=restore'); }
+    if (p === '/admin/reject') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j) { j.status = 'rejected'; j.gone = Date.now(); if (j.alert) j.alert.on = false; if (j.base) ((d.block ||= {})[j.base] ||= []).push({ id: j.id, url: j.url }); } prune(d); }); return go('/admin?ok=reject'); }
+    if (p === '/admin/restore') { store.update(d => { const j = d.jobs.find(x => x.id === b.id && x.status === 'rejected'); if (j) { j.status = 'approved'; j.miss = 0; if (d.block?.[j.base]) d.block[j.base] = d.block[j.base].filter(b => b.id !== j.id); } }); return go('/admin?ok=restore'); }
     if (p === '/admin/clear-others') { const s = new Set(String(b.ids).split(',')); store.update(d => { d.jobs.forEach(j => { if (s.has(j.id) && j.status === 'pending' && j.kind === 'other') { j.status = 'rejected'; j.gone = Date.now(); } }); prune(d); }); return go('/admin?ok=reject'); }
     if (p === '/admin/approve' || p === '/admin/add') {
       const v = { title: String(b.title || '').replace(/\s+/g, ' ').trim().slice(0, 300).toWellFormed(), sourceName: String(b.sourceName || '').trim().slice(0, 80).toWellFormed(), last: String(b.last || ''), note: String(b.note || '').trim().slice(0, 200).toWellFormed(), url: '' };
@@ -174,14 +194,14 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
       const was = store.data.jobs.find(x => x.id === b.id), oldAlert = was?.alert || store.data.jobs.find(x => x.id === was?.prev)?.alert, moved = !!oldAlert?.sent && (!!was.prev || ['title', 'url', 'last', 'note'].some(k => was[k] !== v[k]));
       const done = store.update(d => {
         if (p === '/admin/add') { if (!d.jobs.some(j => j.status === 'approved' && j.title === v.title && j.last === v.last)) d.jobs.push({ id: crypto.randomBytes(8).toString('hex'), source: 'manual', status: 'approved', kind: 'new', found: istToday(), ...v }); return true; }
-        const j = d.jobs.find(x => x.id === b.id && x.status !== 'rejected'); if (!j) return false; Object.assign(j, v, { status: 'approved' }); if (j.prev && !j.alert && oldAlert) j.alert = { ...oldAlert, on: false, sent: 0, fix: true }; if (j.prev) { d.jobs = d.jobs.filter(x => x.id !== j.prev); j.prev = ''; } return true;
+        const j = d.jobs.find(x => x.id === b.id && x.status !== 'rejected'); if (!j) return false; Object.assign(j, v, { status: 'approved', kind: 'new', auto: 0, siteLast: v.last, siteNew: '' }); if (j.prev) { d.jobs = d.jobs.filter(x => x.id !== j.prev); j.prev = ''; } return true;
       });
       return done ? go('/admin?ok=' + (moved ? 'achg' : p.slice(7))) : show('यह भर्ती अब सूची में नहीं है।', true, 404);
     }
     return go('/admin');
   }
   // 14 दिन पहले हटाई हुई और बहुत पुरानी entries साफ़; seen वाला निशान रहता है, इसलिए दोबारा नहीं आतीं।
-  function prune(d) { const old = istToday(Date.now() - 60 * 864e5); d.jobs = d.jobs.filter(j => j.status === 'pending' || (j.status === 'rejected' && (j.gone || 0) > Date.now() - 14 * 864e5) || (j.status === 'approved' && j.last >= old)); }
+  function prune(d) { const old = istToday(Date.now() - 60 * 864e5); d.jobs = d.jobs.filter(j => j.status === 'pending' || (j.status === 'rejected' && (j.gone || 0) > Date.now() - 14 * 864e5) || (j.status === 'approved' && (j.last || istToday(Date.parse(j.start || j.found || 0) + F.HOLD * 864e5)) >= old)); }
 
   const server = http.createServer((req, res) => handle(req, res).catch(e => {
     console.error('[web]', req.method, req.url.split('?')[0], e.message);
@@ -190,19 +210,21 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     res.end(P.errorPage('अभी यह काम नहीं हो सका', 'थोड़ी देर बाद फिर कोशिश करें। जरूरी काम हो तो call करें: ' + S.phoneShow));
   }));
   server.requestTimeout = 30000;
-  return { server, store, auth, check, tell, photos, pushAll, tgPath };
+  return { server, store, auth, check, tell, photos, pushAll, pushDay, readAll, digest, tgPath };
 }
-
-// अगली सुबह 7:30 IST. Server बंद रहा और run छूट गया, तो चालू होते ही जाँच होगी।
-const due = (last, now = Date.now()) => { const slot = Math.floor((now + 198e5 - 27e6) / 864e5) * 864e5 - 198e5 + 27e6; return !last || last < slot; };
 
 if (require.main === module) {
   const app = createApp({ dataDir: process.env.DATA_DIR || './data', setupCode: process.env.SETUP_CODE });
   app.server.listen(process.env.PORT || 8080, () => console.log('CK website चालू है, port', process.env.PORT || 8080));
-  // जो source fail हुआ, उसके लिए 3 घंटे बाद फिर कोशिश
-  const tick = () => { app.tell(); app.pushAll(); { const c = structuredClone(app.store.data); U.clean(c); if (c.subs.length < app.store.data.subs.length) app.store.update(U.clean); } if (app.store.data.orders.length) { const n = app.store.data.orders.length, c = structuredClone(app.store.data); O.clean(c); if (c.orders.length < n) app.store.update(O.clean); } const d = app.store.data, bad = Object.values(d.sources).some(s => !s.ok); if (due(d.lastRun) || (bad && Date.now() - d.lastRun > 3 * 36e5)) app.check(); };
+  // एक बार का बदलाव: पुरानी "मंज़ूरी बाकी" वाली सूचनाएँ नए नियम से चलें; गरियाबंद की पुरानी entries नई जगह से फिर आती हैं
+  if (!app.store.data.v2) app.store.update(d => { d.v2 = 1; const old = new Set(d.jobs.filter(j => j.status === 'pending' && j.prev).map(j => j.prev)); d.jobs = d.jobs.filter(j => !(j.status === 'pending' && j.source === 'gariaband') && !(old.has(j.id) && j.source !== 'gariaband')); d.jobs.forEach(j => { if (j.status === 'rejected' && j.base) ((d.block ||= {})[j.base] ||= []).push({ id: j.id, url: j.url }); if (j.status === 'rejected' && j.source === 'gariaband') (d.blockUrl ||= []).push(j.url); if (j.source === 'gariaband' && j.status === 'approved') j.dist = 'गरियाबंद'; }); d.jobs.forEach(j => { if (j.status === 'pending') Object.assign(j, { status: 'approved', auto: 1, siteLast: j.last, files: /\.pdf($|\?)/i.test(j.url) && F.gov(j.url) ? [j.url] : [] }); }); delete d.sources.gariaband; });
+  const safe = (n, f) => { try { const x = f(); if (x?.catch) x.catch(e => console.error('[tick]', n, e.message)); } catch (e) { console.error('[tick]', n, e.message); } };
+  const tick = () => {
+    safe('order', app.tell); safe('push', () => app.pushDay()); safe('check', () => app.check(false)); safe('ai', app.readAll); safe('digest', () => app.digest());
+    safe('clean', () => { const c = structuredClone(app.store.data); U.clean(c); O.clean(c); if (c.subs.length < app.store.data.subs.length || c.orders.length < app.store.data.orders.length) app.store.update(d => { U.clean(d); O.clean(d); }); });
+  };
   app.photos.sync(); setInterval(() => app.photos.sync(), 36e5);
   setTimeout(tick, 5000); setInterval(tick, 5 * 60000);
   for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { app.server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });
 }
-module.exports = { createApp, due };
+module.exports = { createApp };

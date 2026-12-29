@@ -1,5 +1,5 @@
 'use strict';
-process.env.TELEGRAM_BOT_TOKEN = ''; process.env.ALERT_WEBHOOK = '';
+process.env.TELEGRAM_BOT_TOKEN = ''; process.env.ALERT_WEBHOOK = ''; process.env.AI_WEBHOOK = ''; process.env.BHARTI_WEBHOOK = '';
 const t = require('node:test'), A = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 const { createApp } = require('../server'), O = require('../lib/orders'), { services } = require('../lib/services'), { notifyOrders } = require('../lib/notify');
 const CODE = 'setup-code-1234567890', PW = 'bahut-lamba-password', open = new Set();
@@ -96,7 +96,7 @@ t('loan सेवाएँ: home, sitemap, order और बिना official li
     A.ok(h.includes(`/sewayen/${k}`) && P.sitemap().includes(`/sewayen/${k}<`) && P.orderPage({ service: k }).includes(`value="${k}" selected`), k);
     const pg = P.servicePage(bySlug[k]); A.ok(!/undefined|\[object/.test(pg), k); A.match(pg, /CA /); A.ok(!/loan पक्का मिलेगा|100%/.test(pg));
   }
-  A.match(P.jobsPage([]), /CG Vacancy \d{4}.*CGSSB/);
+  A.match(require('../lib/job-pages').jobsPage({ jobs: [], sources: {} }, null, ''), /CG Vacancy \d{4}/);
 });
 
 t('loan के साल और रकम बचते हैं, आधार फिर भी हटता है', () => {
@@ -107,5 +107,5 @@ t('loan के साल और रकम बचते हैं, आधार �
 
 t('Charge: service page, सूची और आम सवाल में एक ही रकम', () => {
   const P = require('../lib/pages'), { bySlug } = require('../lib/services'), h = P.home([]), l = P.servicesPage();
-  for (const [k, r] of [['pan-card', '₹300 से'], ['itr', '₹600 से'], ['gst', '₹1,000 से'], ['udyam', '₹150 से'], ['project-report', '₹1,500 से'], ['cma-data', '₹1,000 से']]) { const s = bySlug[k], p = P.servicePage(s); A.ok(s.price.endsWith(r) && p.includes(`class="price">${s.price}<`) && l.includes(s.price) && h.includes(r), k); A.ok(s.faq.some(f => f[1].includes(r)), k + ' faq'); }
+  for (const [k, r] of [['pan-card', '₹300 से'], ['itr', '₹600 से'], ['gst', '₹1,000 से'], ['udyam', '₹150 से'], ['project-report', '₹1,500 से'], ['cma-data', '₹1,000 से'], ['balance-sheet', '₹1,000 से'], ['rojgar-panjiyan', '₹100 से']]) { const s = bySlug[k], p = P.servicePage(s); A.ok(s.price.endsWith(r) && p.includes(`class="price">${s.price}<`) && l.includes(s.price) && h.includes(r), k); A.ok(s.faq.some(f => f[1].includes(r)), k + ' faq'); }
 });
