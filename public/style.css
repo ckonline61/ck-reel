@@ -135,3 +135,4 @@ footer b{color:var(--navy)}footer li{padding:.2rem 0}.tabs{display:flex;gap:1.6r
 @media(max-width:860px){.rgrid,.stud{grid-template-columns:1fr}.stud>div+div{border-left:0;border-top:1px solid var(--line)}.rside{position:static}}
 @media(max-width:480px){.rrow{grid-template-columns:1fr}}
 @media(max-width:480px){.main a:last-child{display:none}}
+.fee,.dir .fee{display:block;color:var(--ink);font-weight:650}

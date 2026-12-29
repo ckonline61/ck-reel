@@ -104,3 +104,8 @@ t('loan के साल और रकम बचते हैं, आधार �
   for (const x of ['2345 6789 0123', '234567890123', '2022-2023-4567', '२३४५ ६७८९ ०१२३', '500060007000']) A.equal(O.mask(x), O.CUT, x);
   A.equal(O.statusOf({ service: 'cma-data' }, 'work'), 'रिपोर्ट बन रही है'); A.equal(O.statusOf({ service: 'pan-card' }, 'work'), O.STATUS.work);
 });
+
+t('Charge: service page, सूची और आम सवाल में एक ही रकम', () => {
+  const P = require('../lib/pages'), { bySlug } = require('../lib/services'), h = P.home([]), l = P.servicesPage();
+  for (const [k, r] of [['pan-card', '₹300 से'], ['itr', '₹600 से'], ['gst', '₹1,000 से'], ['udyam', '₹150 से'], ['project-report', '₹1,500 से'], ['cma-data', '₹1,000 से']]) { const s = bySlug[k], p = P.servicePage(s); A.ok(s.price.endsWith(r) && p.includes(`class="price">${s.price}<`) && l.includes(s.price) && h.includes(r), k); A.ok(s.faq.some(f => f[1].includes(r)), k + ' faq'); }
+});
