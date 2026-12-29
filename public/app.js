@@ -14,9 +14,24 @@
     var draw = function () {
       var s = data[sel.value], ul = $('docs'); ul.textContent = '';
       s.d.forEach(function (t) { var li = document.createElement('li'), l = document.createElement('label'), c = document.createElement('input'), sp = document.createElement('span'); c.type = 'checkbox'; sp.textContent = t; l.append(c, sp); li.append(l); ul.append(li); });
-      $('extra').textContent = s.x; $('ask').href = s.w; $('more').href = '/sewayen/' + sel.value;
+      $('extra').textContent = s.x; $('ask').href = '/order?s=' + sel.value; $('more').href = '/sewayen/' + sel.value;
     };
     sel.addEventListener('change', draw); draw();
     $('sheet').addEventListener('submit', function (e) { e.preventDefault(); });
   }
+  // सेवा खोजना: हिंदी या English, दोनों से
+  var q = $('q');
+  if (q) {
+    q.closest('.search').hidden = false;
+    var rows = [].slice.call(document.querySelectorAll('[data-k]')), secs = [].slice.call(document.querySelectorAll('.dir'));
+    q.addEventListener('input', function () {
+      var w = q.value.toLowerCase().trim().split(/\s+/).filter(Boolean), n = 0;
+      rows.forEach(function (r) { var ok = w.every(function (x) { return r.dataset.k.indexOf(x) > -1; }); r.hidden = !ok; if (ok) n++; });
+      secs.forEach(function (d) { d.hidden = w.length > 0 && !d.querySelector('[data-k]:not([hidden])'); });
+      $('none').hidden = n > 0;
+    });
+  }
+  // Order का button दो बार न दबे
+  document.querySelectorAll('.oform').forEach(function (f) { f.addEventListener('submit', function () { var b = f.querySelector('button'); setTimeout(function () { b.disabled = true; }, 0); }); });
+  window.addEventListener('pageshow', function () { document.querySelectorAll('.oform button').forEach(function (b) { b.disabled = false; }); });
 })();

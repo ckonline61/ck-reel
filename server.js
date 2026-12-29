@@ -1,7 +1,7 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { Store } = require('./lib/store'), { Auth } = require('./lib/auth'), F = require('./lib/fetcher'), P = require('./lib/pages');
-const { bySlug } = require('./lib/services'), S = require('./lib/site'), { validDate, istToday } = require('./lib/util'), { notify, configured } = require('./lib/notify');
+const { Store } = require('./lib/store'), { Auth } = require('./lib/auth'), F = require('./lib/fetcher'), P = require('./lib/pages'), AP = require('./lib/admin-pages'), O = require('./lib/orders'), { Photos } = require('./lib/photos');
+const { bySlug } = require('./lib/services'), S = require('./lib/site'), { validDate, istToday } = require('./lib/util'), { notify, notifyOrders, configured } = require('./lib/notify');
 
 const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.webp': 'image/webp', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' };
 const files = {};
@@ -11,8 +11,18 @@ const HEAD = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'strict-transport-security': 'max-age=15552000', 'permissions-policy': 'camera=(), microphone=(), geolocation=()',
 };
 
-function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn = notify, notifyOn = configured() }) {
-  const store = new Store(dataDir), auth = new Auth(store, setupCode); let running = null;
+function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn = notify, notifyOn = configured(), orderNotifyFn = notifyOrders, photoFetch }) {
+  const store = new Store(dataDir), auth = new Auth(store, setupCode); let running = null, telling = null; const photos = new Photos(dataDir, photoFetch); P.usePhotos(photos);
+  // एक IP से बहुत सारी कोशिशें रोकना। Mobile network पर कई लोग एक IP से आते हैं, इसलिए सीमा खुली रखी है।
+  const hits = new Map();
+  function over(k, max, ms) { const now = Date.now(); if (hits.size > 5000) for (const [a, v] of hits) if (now > v.end) hits.delete(a); let v = hits.get(k); if (!v || now > v.end) hits.set(k, v = { n: 0, end: now + ms }); return ++v.n > max; }
+  // नए order की खबर: पहुँचने के बाद ही निशान लगता है, नहीं तो अगली बार फिर जाती है।
+  function tell() {
+    const list = store.data.orders.filter(o => !o.told && o.status === 'new'); if (!notifyOn || !list.length || telling) return telling;
+    return telling = orderNotifyFn(list.map(o => ({ id: o.id, name: O.nameOf(o), district: o.district }))).then(ok => { store.update(d => { if (ok) { const s = new Set(list.map(o => o.id)); d.orders.forEach(o => { if (s.has(o.id)) o.told = 1; }); d.notifyFail = 0; } else d.notifyFail = Date.now(); }); }).catch(e => console.error('[order] खबर नहीं गई:', e.message)).finally(() => { telling = null; });
+  }
+  const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim().replace(/^((?:[\da-f]*:){4}).*$/i, '$1'); // Traefik असली IP आखिर में जोड़ता है; IPv6 में पूरा /64 एक
+  const foreign = req => { const o = req.headers.origin; if (!o || o === 'null') return false; try { return new URL(o).host !== req.headers.host; } catch { return true; } };
   function check() {
     return running ||= F.run(store, fetchOpts).then(async rep => {
       // Telegram का निशान message पहुँचने के बाद ही लगता है; fail हो तो अगली जाँच फिर कोशिश करती है।
@@ -40,49 +50,77 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
       if (p === '/') return send(200, P.home(store.data.jobs));
       if (p === '/sewayen') return send(200, P.servicesPage());
       if (p.startsWith('/sewayen/') && Object.hasOwn(bySlug, p.slice(9))) return send(200, P.servicePage(bySlug[p.slice(9)]));
+      if (p === '/ghar-baithe') return send(200, P.remotePage());
+      if (p === '/order') { const s = u.searchParams.get('s') || '', j = P.live(store.data.jobs).find(x => x.id === u.searchParams.get('j')); return send(200, P.orderPage({ service: Object.hasOwn(bySlug, s) || s === 'other' ? s : '' }, '', j)); }
+      if (p === '/order-status') return send(200, P.statusPage());
+      if (p.startsWith('/order/')) { const o = O.byKey(store, p.slice(7), u.searchParams.get('k')); return o ? send(200, P.orderView(o, u.searchParams.has('new')), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }) : go('/order-status'); }
+      if (p.startsWith('/photo/')) { const b = photos.get(p.slice(7)); return b ? send(200, b, { 'content-type': 'image/webp', 'cache-control': 'public, max-age=2592000' }) : send(404, '', { 'cache-control': 'no-store' }); }
+      if (p === '/llms.txt') return send(200, P.llms(), { 'content-type': 'text/plain; charset=utf-8' });
       if (p === '/bharti') return send(200, P.jobsPage(store.data.jobs));
       if (p === '/sampark') return send(200, P.contactPage());
       if (p === '/privacy') return send(200, P.privacyPage());
       if (p === '/sitemap.xml') return send(200, P.sitemap(), { 'content-type': 'application/xml; charset=utf-8' });
-      if (p === '/robots.txt') return send(200, `User-agent: *\nDisallow: /admin\nSitemap: ${S.origin}/sitemap.xml\n`, { 'content-type': 'text/plain; charset=utf-8' });
+      if (p === '/robots.txt') return send(200, `User-agent: *\nDisallow: /admin\nDisallow: /order/\nSitemap: ${S.origin}/sitemap.xml\n`, { 'content-type': 'text/plain; charset=utf-8' });
       if (p === '/healthz') return send(200, 'ok', { 'content-type': 'text/plain', 'cache-control': 'no-store' });
     }
+    if (isPost && (p === '/order' || p === '/order-status')) return customer(req, p, send, go);
     if (p === '/admin' || p.startsWith('/admin/')) return admin(req, res, u, p, isPost, send, go);
     return send(404, P.errorPage('यह page नहीं मिला', 'हो सकता है पता गलत लिखा हो या page हटा दिया गया हो।'));
   }
 
+  async function customer(req, p, send, go) {
+    const no = { 'cache-control': 'no-store' }, ip = ipOf(req);
+    if (foreign(req)) return send(403, P.errorPage('यह काम नहीं हो सका', 'Page दोबारा खोलकर कोशिश करें।'), no);
+    const b = await body(req);
+    if (p === '/order-status') {
+      const v = { id: String(b.id || '').slice(0, 20), phone: String(b.phone || '').slice(0, 20) };
+      if (over('s' + ip, 30, 9e5) || over('s*' + O.phone(b.phone), 10, 9e5)) return send(429, P.statusPage(v, 'बहुत बार कोशिश हुई। 15 मिनट बाद देखें या call करें।'), no);
+      const o = O.find(store, b.id, b.phone); return o ? go(`/order/${o.id}?k=${o.key}`) : send(404, P.statusPage(v, 'इस order number और mobile number से कोई order नहीं मिला। दोनों मिलाकर फिर लिखें।'), no);
+    }
+    const { v, err } = O.read(b);
+    if (err) return send(400, P.orderPage({ ...v, rawPhone: String(b.phone || '').slice(0, 20) }, err), no);
+    if (b.website) return send(200, P.orderFail(v), no); // Bot छुपा खाना भर देता है; असली इंसान को फिर भी WhatsApp का रास्ता मिलता है
+    if (over('o' + ip, 25, 36e5) || over('p' + v.phone, 6, 36e5)) return send(429, P.orderFail(v), no);
+    let o; try { o = O.create(store, v); } catch (e) { console.error('[order] save नहीं हुआ:', e.message); return send(503, P.orderFail(v), no); }
+    tell(); return go(`/order/${o.id}?k=${o.key}&new=1`);
+  }
+
   async function admin(req, res, u, p, isPost, send, go) {
-    // Traefik असली IP सूची के आखिर में जोड़ता है; आगे वाला हिस्सा कोई भी नकली भेज सकता है।
-    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim().replace(/^((?:[\da-f]*:){4}).*$/i, '$1'); // IPv6 में पूरा /64 एक
+    const ip = ipOf(req);
     const tok = /(?:^|;\s*)ck=([^;]+)/.exec(req.headers.cookie || '')?.[1], inside = auth.valid(tok);
     const cookie = (v, age) => ({ 'set-cookie': `ck=${v}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}` });
-    const show = (m, bad, code = 200, draft = null) => send(code, P.adminPage(store.data, auth.csrf(tok), m, bad, !!running, F.SOURCES, notifyOn, draft));
-    const OK = { add: 'भर्ती website पर आ गई।', approve: 'भर्ती website पर दिख रही है।', reject: 'हटा दी गई। गलती से हटी हो तो नीचे "हटाई हुई" से वापस लाएँ।', restore: 'वापस मंज़ूरी वाली सूची में आ गई।', run: 'जाँच शुरू हो गई।' };
+    const show = (m, bad, code = 200, draft = null) => send(code, AP.adminPage(store.data, auth.csrf(tok), m, bad, !!running, F.SOURCES, notifyOn, draft));
+    const OK = { add: 'भर्ती website पर आ गई।', approve: 'भर्ती website पर दिख रही है।', reject: 'हटा दी गई। गलती से हटी हो तो नीचे "हटाई हुई" से वापस लाएँ।', restore: 'वापस मंज़ूरी वाली सूची में आ गई।', run: 'जाँच शुरू हो गई।', order: 'Order save हो गया।' };
     if (!isPost) {
-      if (p === '/admin/setup') return auth.setupOpen() ? send(200, P.setupPage(u.searchParams.get('code') || '')) : go('/admin');
-      if (p !== '/admin') return go('/admin');
+      if (p === '/admin/setup') return auth.setupOpen() ? send(200, AP.setupPage(u.searchParams.get('code') || '')) : go('/admin');
+      if (p === '/admin/orders' && inside) return send(200, AP.ordersPage(store.data, auth.csrf(tok), OK[u.searchParams.get('ok')], false, (u.searchParams.get('q') || '').slice(0, 80), u.searchParams.has('all')));
+      if (p !== '/admin' && p !== '/admin/orders') return go('/admin');
       if (inside) return show(OK[u.searchParams.get('ok')]);
-      return send(200, P.loginPage(auth.hasPassword() ? '' : 'अभी password नहीं बना है। Setup वाला link खोलें।'));
+      return send(200, AP.loginPage(auth.hasPassword() ? '' : 'अभी password नहीं बना है। Setup वाला link खोलें।'));
     }
-    if (req.headers.origin && req.headers.origin !== 'null') { let h; try { h = new URL(req.headers.origin).host; } catch {} if (h !== req.headers.host) return send(403, P.errorPage('यह काम नहीं हो सका', 'Page दोबारा खोलकर कोशिश करें।')); }
+    if (foreign(req)) return send(403, P.errorPage('यह काम नहीं हो सका', 'Page दोबारा खोलकर कोशिश करें।'));
     const b = await body(req);
     if (p === '/admin/login' || p === '/admin/setup') {
-      if (auth.blocked(ip)) return send(429, P.loginPage('बहुत बार गलत कोशिश हुई। 15 मिनट बाद फिर कोशिश करें।'));
+      if (auth.blocked(ip)) return send(429, AP.loginPage('बहुत बार गलत कोशिश हुई। 15 मिनट बाद फिर कोशिश करें।'));
       if (p === '/admin/setup') {
         if (!auth.setupOpen()) return go('/admin');
         const pw = b.password || '';
-        if (pw.length < 10 || pw.length > 200) return send(400, P.setupPage(b.code, 'Password कम से कम 10 अक्षर का रखें।'));
-        if (pw !== b.again) return send(400, P.setupPage(b.code, 'दोनों password एक जैसे नहीं हैं।'));
-        if (!await auth.setPassword(b.code || '', pw)) { auth.fail(ip); return send(403, P.setupPage('', 'Setup code सही नहीं है।')); }
+        if (pw.length < 10 || pw.length > 200) return send(400, AP.setupPage(b.code, 'Password कम से कम 10 अक्षर का रखें।'));
+        if (pw !== b.again) return send(400, AP.setupPage(b.code, 'दोनों password एक जैसे नहीं हैं।'));
+        if (!await auth.setPassword(b.code || '', pw)) { auth.fail(ip); return send(403, AP.setupPage('', 'Setup code सही नहीं है।')); }
       } else {
         await auth.slow(); auth.fail(ip); // पहले गिनती, ताकि एक साथ कई कोशिशें सीमा पार न करें
-        if (!await auth.check(String(b.password || '').slice(0, 200))) return send(403, P.loginPage('Password सही नहीं है।'));
+        if (!await auth.check(String(b.password || '').slice(0, 200))) return send(403, AP.loginPage('Password सही नहीं है।'));
       }
-      auth.ok(ip); return go('/admin', cookie(auth.issue(), 30 * 86400));
+      auth.ok(ip); return go('/admin/orders', cookie(auth.issue(), 30 * 86400));
     }
-    if (!inside) return send(403, P.loginPage('Login का समय पूरा हो गया। फिर से login करें।'));
+    if (!inside) return send(403, AP.loginPage('Login का समय पूरा हो गया। फिर से login करें।'));
     if (b.csrf !== auth.csrf(tok)) return show('Page पुराना हो गया था। फिर से कोशिश करें।', true, 403);
     if (p === '/admin/logout') { auth.logoutAll(); return go('/admin', cookie('', 0)); }
+    if (p === '/admin/order') {
+      const ok = Object.hasOwn(O.STATUS, b.status || '') && store.update(d => { const o = d.orders.find(x => x.id === b.id); if (!o) return false; o.status = b.status; o.note = O.line(b.note, 200); o.upd = Date.now(); O.clean(d); return true; });
+      return ok ? go('/admin/orders?ok=order') : send(404, AP.ordersPage(store.data, auth.csrf(tok), 'यह order अब सूची में नहीं है।', true));
+    }
     if (p === '/admin/run') { check(); return go('/admin?ok=run'); }
     if (p === '/admin/reject') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j) { j.status = 'rejected'; j.gone = Date.now(); } prune(d); }); return go('/admin?ok=reject'); }
     if (p === '/admin/restore') { store.update(d => { const j = d.jobs.find(x => x.id === b.id && x.status === 'rejected'); if (j) j.status = 'pending'; }); return go('/admin?ok=restore'); }
@@ -110,7 +148,7 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     res.end(P.errorPage('अभी यह काम नहीं हो सका', 'थोड़ी देर बाद फिर कोशिश करें। जरूरी काम हो तो call करें: ' + S.phoneShow));
   }));
   server.requestTimeout = 30000;
-  return { server, store, auth, check };
+  return { server, store, auth, check, tell, photos };
 }
 
 // अगली सुबह 7:30 IST. Server बंद रहा और run छूट गया, तो चालू होते ही जाँच होगी।
@@ -120,7 +158,8 @@ if (require.main === module) {
   const app = createApp({ dataDir: process.env.DATA_DIR || './data', setupCode: process.env.SETUP_CODE });
   app.server.listen(process.env.PORT || 8080, () => console.log('CK website चालू है, port', process.env.PORT || 8080));
   // जो source fail हुआ, उसके लिए 3 घंटे बाद फिर कोशिश
-  const tick = () => { const d = app.store.data, bad = Object.values(d.sources).some(s => !s.ok); if (due(d.lastRun) || (bad && Date.now() - d.lastRun > 3 * 36e5)) app.check(); };
+  const tick = () => { app.tell(); if (app.store.data.orders.length) { const n = app.store.data.orders.length, c = structuredClone(app.store.data); O.clean(c); if (c.orders.length < n) app.store.update(O.clean); } const d = app.store.data, bad = Object.values(d.sources).some(s => !s.ok); if (due(d.lastRun) || (bad && Date.now() - d.lastRun > 3 * 36e5)) app.check(); };
+  app.photos.sync(); setInterval(() => app.photos.sync(), 36e5);
   setTimeout(tick, 5000); setInterval(tick, 5 * 60000);
   for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { app.server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });
 }

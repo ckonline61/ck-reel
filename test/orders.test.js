@@ -1,0 +1,57 @@
+'use strict';
+process.env.TELEGRAM_BOT_TOKEN = '';
+const t = require('node:test'), A = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
+const { createApp } = require('../server'), O = require('../lib/orders'), { services } = require('../lib/services'), { notifyOrders } = require('../lib/notify');
+const CODE = 'setup-code-1234567890', PW = 'bahut-lamba-password', open = new Set();
+t.afterEach(() => { for (const x of open) { x.closeAllConnections(); x.close(); } open.clear(); });
+async function boot(opt = {}) {
+  const dir = opt.dir || fs.mkdtempSync(path.join(os.tmpdir(), 'cko-')), app = createApp({ dataDir: dir, setupCode: CODE, secure: false, photoFetch: async () => { throw new Error('off'); }, ...opt });
+  open.add(app.server); await new Promise(r => app.server.listen(0, r)); const base = 'http://127.0.0.1:' + app.server.address().port; let cookie = '';
+  const get = (p, h = {}) => fetch(base + p, { redirect: 'manual', headers: { cookie, ...h } });
+  const post = async (p, b, h = {}) => { const r = await fetch(base + p, { method: 'POST', redirect: 'manual', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded', ...h }, body: new URLSearchParams(b) }); const c = r.headers.get('set-cookie'); if (c) cookie = c.split(';')[0]; return r; };
+  return { ...app, dir, get, post, setup: async () => { await post('/admin/setup', { code: CODE, password: PW, again: PW }); return /name="csrf" value="(\w+)"/.exec(await (await get('/admin/orders')).text())[1]; } };
+}
+const good = { service: 'pan-card', name: 'राम साहू', phone: '9876543210', district: 'रायपुर', msg: '' };
+
+t('पूरा रास्ता: order, WhatsApp link, admin में दिखना, स्थिति बदलना, ग्राहक को दिखना', async () => {
+  const s = await boot(), r = await s.post('/order', { ...good, msg: 'पिता का नाम <b>गलत</b> & है' }); A.equal(r.status, 303); const loc = r.headers.get('location'), v = await s.get(loc), h = await v.text(), o = s.store.data.orders[0];
+  A.equal(v.status, 200); A.equal(v.headers.get('cache-control'), 'no-store'); A.match(h, /noindex/); A.ok(h.includes(o.id)); A.ok(h.includes('wa.me/918319114519')); A.ok(decodeURIComponent(h).includes('Order: ' + o.id)); A.ok(h.includes('आधार कार्ड'));
+  const c = await s.setup(), a = await (await s.get('/admin/orders')).text(); A.ok(a.includes('राम साहू')); A.ok(a.includes('&lt;b&gt;')); A.ok(!a.includes('<b>गलत')); A.ok(a.includes('wa.me/919876543210'));
+  A.equal((await s.post('/admin/order', { csrf: c, id: o.id, status: 'filed', note: 'रसीद भेज दी <i>' })).status, 303); const h2 = await (await s.get(loc)).text(); A.ok(h2.includes('रसीद भेज दी &lt;i&gt;')); A.ok(/class="now"[^>]*>आवेदन जमा हो गया/.test(h2));
+  A.equal((await s.post('/admin/order', { csrf: c, id: o.id, status: 'hack' })).status, 404); A.equal(s.store.data.orders[0].status, 'filed');
+});
+t('गलत जानकारी पर साफ़ message, लिखा हुआ नहीं मिटता, कुछ save नहीं होता', async () => {
+  const s = await boot(); for (const x of [{ service: '' }, { service: '__proto__' }, { name: ' ' }, { phone: '12345' }, { phone: '1234567890' }, { district: 'लंदन' }, { service: 'other' }]) { const r = await s.post('/order', { ...good, ...x }); A.equal(r.status, 400, JSON.stringify(x)); const h = await r.text(); A.ok(h.includes('role="alert"')); if (!('name' in x)) A.ok(h.includes('value="राम साहू"')); if (x.phone) A.ok(h.includes(`value="${x.phone}"`)); }
+  A.equal(s.store.data.orders.length, 0);
+});
+t('Mobile number हर तरह से: +91, 0, जगह, हिंदी अंक', () => { for (const p of ['9876543210', '+91 98765 43210', '09876543210', '0091-9876543210', '९८७६५४३२१०', '91 9876543210']) A.equal(O.phone(p), '9876543210', p); for (const p of ['987654321', '98765432101', '5876543210', '', null]) A.equal(O.phone(p), '', String(p)); A.equal(O.phone('9198765432'), '9198765432'); });
+t('Button दो बार दबा: एक ही order; अलग काम: अलग order', async () => { const s = await boot(), a = await s.post('/order', good), b = await s.post('/order', good); A.equal(a.headers.get('location'), b.headers.get('location')); await s.post('/order', { ...good, service: 'gst' }); A.equal(s.store.data.orders.length, 2); });
+t('Disk fail या जगह भरी: order खोता नहीं, WhatsApp पर पहुँचाने का रास्ता मिलता है', async () => {
+  const s = await boot(), real = fs.renameSync; fs.renameSync = () => { throw new Error('disk full'); }; let r; try { r = await s.post('/order', good); } finally { fs.renameSync = real; }
+  A.equal(r.status, 503); const h = decodeURIComponent((await r.text()).replace(/&amp;/g, '&')); A.ok(h.includes('नाम: राम साहू')); A.ok(h.includes('काम: PAN')); A.equal(s.store.data.orders.length, 0);
+});
+t('दूसरे का order नहीं दिखता: गलत key, गलत mobile, अंदाज़ा लगाना', async () => {
+  const s = await boot(); await s.post('/order', good); const o = s.store.data.orders[0];
+  for (const q of ['', '?k=', '?k=' + 'a'.repeat(24), '?k=' + 'अ'.repeat(24)]) A.equal((await s.get(`/order/${o.id}${q}`)).status, 303, q);
+  const w = await s.post('/order-status', { id: o.id, phone: '9876543211' }); A.equal(w.status, 404); A.ok(!(await w.text()).includes('राम')); A.equal((await s.post('/order-status', { id: o.id.toLowerCase().replace('ck', 'ck-'), phone: '+91 9876543210' })).status, 303);
+  let last; for (let i = 0; i < 12; i++) last = await s.post('/order-status', { id: 'CK22222' + i, phone: '9876543210' }, { 'x-forwarded-for': '4.4.4.' + i }); A.equal(last.status, 429);
+  A.equal((await s.get('/admin/orders')).status, 200); A.ok(!(await (await s.get('/admin/orders')).text()).includes('राम')); A.equal((await s.post('/admin/order', { id: o.id, status: 'done' })).status, 403);
+});
+t('Bot, दूसरी site और बहुत सारे order रुकते हैं', async () => {
+  const s = await boot(); await s.post('/order', { ...good, website: 'http://spam' }); A.equal(s.store.data.orders.length, 0); A.equal((await s.post('/order', good, { origin: 'https://evil.example' })).status, 403);
+  let r; for (let i = 0; i < 8; i++) r = await s.post('/order', { ...good, msg: 'x' + i }); A.equal(r.status, 429); A.ok((await r.text()).includes('wa.me')); A.equal(s.store.data.orders.length, 6);
+});
+t('पुराने order हटते हैं, चालू वाले नहीं', () => { const D = 864e5, n = Date.now(), d = { orders: [{ id: 'a', status: 'done', upd: n - 91 * D }, { id: 'b', status: 'done', upd: n - 89 * D }, { id: 'c', status: 'work', upd: n - 100 * D }, { id: 'd', status: 'new', upd: n - 181 * D }] }; O.clean(d, n); A.deepEqual(d.orders.map(o => o.id), ['b', 'c']); });
+t('Telegram: fail हो तो दोबारा, पहुँचे तो एक बार; नाम और number नहीं जाते', async () => {
+  let ok = false; const got = [], s = await boot({ notifyOn: true, orderNotifyFn: async l => { got.push(JSON.stringify(l)); return ok; } }); await s.post('/order', good); await new Promise(r => setTimeout(r, 30)); A.ok(s.store.data.notifyFail); ok = true; await s.tell(); await s.tell(); A.equal(got.length, 2); A.ok(!got[0].includes('राम') && !got[0].includes('98765')); A.equal(await notifyOrders([], {}), false);
+});
+t('पुराने version का data (orders के बिना) खुलता है और order लेता है', async () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cko-')); fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({ version: 1, jobs: [], seen: {}, sources: {}, auth: null })); const s = await boot({ dir }); A.equal((await s.post('/order', good)).status, 303); });
+t('तस्वीरें: न आएँ तो page पूरा, आएँ तो दिखें, आधी file स्वीकार नहीं', async () => {
+  const webp = Buffer.concat([Buffer.from('RIFF0000WEBP'), Buffer.alloc(3000)]); let mode = 'bad'; const s = await boot({ photoFetch: async () => mode === 'bad' ? new Response('<html>') : new Response(webp) }); await s.photos.sync(); let h = await (await s.get('/')).text(); A.ok(!h.includes('/photo/')); A.equal((await s.get('/photo/phone-640.webp')).status, 404); mode = 'ok'; await s.photos.sync(); h = await (await s.get('/')).text(); A.ok(h.includes('/photo/phone-1200.webp')); const r = await s.get('/photo/phone-640.webp'); A.equal(r.headers.get('content-type'), 'image/webp'); A.equal((await s.get('/photo/constructor')).status, 404);
+});
+t('SEO: हर page पर अलग title, description, एक h1, canonical, सही JSON-LD; robots और sitemap मिलते हैं', async () => {
+  const s = await boot(), map = [...(await (await s.get('/sitemap.xml')).text()).matchAll(/<loc>https:\/\/ckonlinecenter\.com([^<]*)/g)].map(m => m[1] || '/'), T = new Set(), Dd = new Set(); A.ok(map.length >= 18);
+  for (const p of map) { const h = await (await s.get(p)).text(), ti = /<title>([^<]*)/.exec(h)[1], de = /name="description" content="([^"]*)/.exec(h)[1]; A.ok(!T.has(ti), 'title ' + p); A.ok(!Dd.has(de), 'desc ' + p); T.add(ti); Dd.add(de); A.ok(de.length > 40, p); A.equal((h.match(/<h1/g) || []).length, 1, p); A.ok(h.includes(`rel="canonical" href="https://ckonlinecenter.com${p}"`), p); A.ok(!h.includes('noindex'), p); for (const m of h.matchAll(/ld\+json">(.*?)<\/script>/gs)) JSON.parse(m[1]); A.ok(!/undefined|\[object|NaN/.test(h.replace(/<script.*?<\/script>/gs, '')), p); }
+  A.match(await (await s.get('/robots.txt')).text(), /Disallow: \/order\/\n/); A.match(await (await s.get('/order-status')).text(), /canonical/);
+  for (const x of services) A.ok(x.title && x.faq.length >= 3 && x.label && (x.mode === 'home' || x.how), x.slug);
+});
