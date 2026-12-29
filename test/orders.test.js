@@ -34,7 +34,7 @@ t('दूसरे का order नहीं दिखता: गलत key, ग
   const s = await boot(); await s.post('/order', good); const o = s.store.data.orders[0];
   for (const q of ['', '?k=', '?k=' + 'a'.repeat(24), '?k=' + 'अ'.repeat(24)]) A.equal((await s.get(`/order/${o.id}${q}`)).status, 303, q);
   const w = await s.post('/order-status', { id: o.id, phone: '9876543211' }); A.equal(w.status, 404); A.ok(!(await w.text()).includes('राम')); A.equal((await s.post('/order-status', { id: o.id.toLowerCase().replace('ck', 'ck-'), phone: '+91 9876543210' })).status, 303);
-  let last; for (let i = 0; i < 12; i++) last = await s.post('/order-status', { id: 'CK22222' + i, phone: '9876543210' }, { 'x-forwarded-for': '4.4.4.' + i }); A.equal(last.status, 429);
+  let last; for (let i = 0; i < 62; i++) last = await s.post('/order-status', { id: 'CK22222' + i, phone: '9876543210' }, { 'x-forwarded-for': '4.4.4.' + i }); A.equal(last.status, 429);
   A.equal((await s.get('/admin/orders')).status, 200); A.ok(!(await (await s.get('/admin/orders')).text()).includes('राम')); A.equal((await s.post('/admin/order', { id: o.id, status: 'done' })).status, 403);
 });
 t('Bot, दूसरी site और बहुत सारे order रुकते हैं', async () => {
@@ -54,4 +54,21 @@ t('SEO: हर page पर अलग title, description, एक h1, canonical, �
   for (const p of map) { const h = await (await s.get(p)).text(), ti = /<title>([^<]*)/.exec(h)[1], de = /name="description" content="([^"]*)/.exec(h)[1]; A.ok(!T.has(ti), 'title ' + p); A.ok(!Dd.has(de), 'desc ' + p); T.add(ti); Dd.add(de); A.ok(de.length > 40, p); A.equal((h.match(/<h1/g) || []).length, 1, p); A.ok(h.includes(`rel="canonical" href="https://ckonlinecenter.com${p}"`), p); A.ok(!h.includes('noindex'), p); for (const m of h.matchAll(/ld\+json">(.*?)<\/script>/gs)) JSON.parse(m[1]); A.ok(!/undefined|\[object|NaN/.test(h.replace(/<script.*?<\/script>/gs, '')), p); }
   A.match(await (await s.get('/robots.txt')).text(), /Disallow: \/order\/\n/); A.match(await (await s.get('/order-status')).text(), /canonical/);
   for (const x of services) A.ok(x.title && x.faq.length >= 3 && x.label && (x.mode === 'home' || x.how), x.slug);
+});
+
+t('आधार, PAN और OTP save नहीं होते; आम बात वैसी ही रहती है', async () => {
+  const s = await boot(); await s.post('/order', { ...good, name: 'राम 234567890123', msg: 'आधार 2345 6789 0123, २३४५-६७८९-०१२३ PAN ABCDE1234F pan: abcde 1234 f OTP है 482913 ओटीपी 1234' }); const x = JSON.stringify(s.store.data.orders[0]); for (const b of ['6789', '६७८९', '1234F', 'abcde', '482913', '1234"']) A.ok(!x.includes(b), b + ' ' + x);
+  for (const m of ['खसरा number 123/4, गाँव मैनपुर', 'Pin code 493888', 'जन्म 12/05/1998, call 9876543210', 'भर्ती: GROUP-3 2026 (G10027)', 'PAN में नाम गलत है']) A.equal(O.mask(m), m);
+});
+t('फ़र्ज़ी orders की बाढ़: रद्द करने या हटाने से जगह बनती है, admin को चेतावनी मिलती है', async () => {
+  const s = await boot(), c = await s.setup(), n = Date.now(); s.store.update(d => { for (let i = 0; i < 3000; i++) d.orders.push({ id: 'CKX' + i, key: 'k', service: 'gst', name: 'x', phone: '9000000000', district: 'रायपुर', msg: '', status: 'new', note: '', at: n, upd: n }); });
+  A.equal((await s.post('/order', good)).status, 503); const h = await (await s.get('/admin/orders?page=60')).text(); A.ok(h.includes('चालू orders 3000')); A.ok(h.includes('फ़र्ज़ी')); A.ok(h.includes('CKX0,')); A.ok(h.includes('खबर phone पर नहीं आती'));
+  A.equal((await s.post('/admin/orders-delete', { csrf: 'x', ids: 'CKX1' })).status, 403); const f = new URLSearchParams([['csrf', c], ['ids', 'CKX1'], ['ids', 'CKX2']]); await s.post('/admin/orders-delete', f); A.equal(s.store.data.orders.length, 2998); A.equal((await s.post('/order', good)).status, 303);
+  A.match((await s.post('/admin/orders-delete', { csrf: c })).headers.get('location'), /onone/); A.equal(s.store.data.orders.length, 2999); s.store.update(d => { d.orders.forEach(o => { if (o.id.startsWith('CKX')) o.status = 'cancel'; }); }); A.equal((await s.post('/order', { ...good, service: 'itr' })).status, 303);
+});
+t('स्थिति देखना: गलत number वालों से दूसरे नहीं रुकते, कोई और ग्राहक को रोक नहीं सकता; private page कहीं save नहीं होता', async () => {
+  const s = await boot(), r0 = await s.post('/order', good), o = s.store.data.orders[0]; for (let i = 0; i < 40; i++) A.equal((await s.post('/order-status', { id: 'x', phone: '12' }, { 'x-forwarded-for': '1.1.1.' + i })).status, 400);
+  for (let i = 0; i < 15; i++) await s.post('/order-status', { id: 'x', phone: good.phone }, { 'x-forwarded-for': '6.6.6.6' }); A.equal((await s.post('/order-status', { id: o.id, phone: good.phone }, { 'x-forwarded-for': '7.7.7.7' })).status, 303);
+  const r = await s.get(r0.headers.get('location')); A.equal(r.headers.get('referrer-policy'), 'no-referrer');
+  let x; for (let i = 0; i < 27; i++) x = await s.post('/order', { ...good, phone: '98765432' + String(10 + i) }, { 'x-forwarded-for': '8.8.8.8' }); A.equal(x.status, 429);
 });

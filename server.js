@@ -36,7 +36,9 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
       return rep;
     }).catch(e => console.error('[bharti] जाँच रुकी:', e.message)).finally(() => { running = null; });
   }
-  const body = req => new Promise((ok, no) => { let n = 0; const c = []; req.on('data', b => { n += b.length; if (n > 65536) { no(Object.assign(new Error('big'), { code: 413 })); req.destroy(); } else c.push(b); }); req.on('end', () => ok(Object.fromEntries(new URLSearchParams(Buffer.concat(c).toString('utf8'))))); req.on('error', no); });
+  // एक ही नाम के कई checkbox (ids) comma से जुड़ जाते हैं
+  const form = s => { const u = new URLSearchParams(s), o = Object.fromEntries(u); if (u.has('ids')) o.ids = u.getAll('ids').join(','); return o; };
+  const body = req => new Promise((ok, no) => { let n = 0; const c = []; req.on('data', b => { n += b.length; if (n > 65536) { no(Object.assign(new Error('big'), { code: 413 })); req.destroy(); } else c.push(b); }); req.on('end', () => ok(form(Buffer.concat(c).toString('utf8')))); req.on('error', no); });
 
   async function handle(req, res) {
     const u = new URL(req.url, 'http://x'), p = u.pathname.replace(/(.)\/+$/, '$1');
@@ -74,7 +76,8 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     const b = await body(req);
     if (p === '/order-status') {
       const v = { id: String(b.id || '').slice(0, 20), phone: String(b.phone || '').slice(0, 20) };
-      if (over('s' + ip, 30, 9e5) || over('s*' + O.phone(b.phone), 10, 9e5)) return send(429, P.statusPage(v, 'बहुत बार कोशिश हुई। 15 मिनट बाद देखें या call करें।'), no);
+      if (!O.phone(b.phone)) return send(400, P.statusPage(v, 'Mobile number 10 अंक का लिखें।'), no);
+      if (over('s' + ip, 30, 9e5) || over('s' + ip + O.phone(b.phone), 10, 9e5) || over('s*' + O.phone(b.phone), 60, 9e5)) return send(429, P.statusPage(v, 'बहुत बार कोशिश हुई। 15 मिनट बाद देखें या call करें।'), no);
       const o = O.find(store, b.id, b.phone); return o ? go(`/order/${o.id}?k=${o.key}`) : send(404, P.statusPage(v, 'इस order number और mobile number से कोई order नहीं मिला। दोनों मिलाकर फिर लिखें।'), no);
     }
     const { v, err } = O.read(b);
@@ -90,10 +93,10 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     const tok = /(?:^|;\s*)ck=([^;]+)/.exec(req.headers.cookie || '')?.[1], inside = auth.valid(tok);
     const cookie = (v, age) => ({ 'set-cookie': `ck=${v}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}` });
     const show = (m, bad, code = 200, draft = null) => send(code, AP.adminPage(store.data, auth.csrf(tok), m, bad, !!running, F.SOURCES, notifyOn, draft));
-    const OK = { add: 'भर्ती website पर आ गई।', approve: 'भर्ती website पर दिख रही है।', reject: 'हटा दी गई। गलती से हटी हो तो नीचे "हटाई हुई" से वापस लाएँ।', restore: 'वापस मंज़ूरी वाली सूची में आ गई।', run: 'जाँच शुरू हो गई।', order: 'Order save हो गया।' };
+    const OK = { add: 'भर्ती website पर आ गई।', approve: 'भर्ती website पर दिख रही है।', reject: 'हटा दी गई। गलती से हटी हो तो नीचे "हटाई हुई" से वापस लाएँ।', restore: 'वापस मंज़ूरी वाली सूची में आ गई।', run: 'जाँच शुरू हो गई।', order: 'Order save हो गया।', odel: 'चुने हुए order हमेशा के लिए हटा दिए गए।', onone: 'कोई order चुना नहीं गया था, कुछ नहीं हटा।' };
     if (!isPost) {
       if (p === '/admin/setup') return auth.setupOpen() ? send(200, AP.setupPage(u.searchParams.get('code') || '')) : go('/admin');
-      if (p === '/admin/orders' && inside) return send(200, AP.ordersPage(store.data, auth.csrf(tok), OK[u.searchParams.get('ok')], false, (u.searchParams.get('q') || '').slice(0, 80), u.searchParams.has('all')));
+      if (p === '/admin/orders' && inside) return send(200, AP.ordersPage(store.data, auth.csrf(tok), OK[u.searchParams.get('ok')], false, { q: (u.searchParams.get('q') || '').slice(0, 80), show: u.searchParams.get('show') || '', page: Math.max(1, parseInt(u.searchParams.get('page'), 10) || 1), notifyOn }));
       if (p !== '/admin' && p !== '/admin/orders') return go('/admin');
       if (inside) return show(OK[u.searchParams.get('ok')]);
       return send(200, AP.loginPage(auth.hasPassword() ? '' : 'अभी password नहीं बना है। Setup वाला link खोलें।'));
@@ -119,8 +122,9 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     if (p === '/admin/logout') { auth.logoutAll(); return go('/admin', cookie('', 0)); }
     if (p === '/admin/order') {
       const ok = Object.hasOwn(O.STATUS, b.status || '') && store.update(d => { const o = d.orders.find(x => x.id === b.id); if (!o) return false; o.status = b.status; o.note = O.line(b.note, 200); o.upd = Date.now(); O.clean(d); return true; });
-      return ok ? go('/admin/orders?ok=order') : send(404, AP.ordersPage(store.data, auth.csrf(tok), 'यह order अब सूची में नहीं है।', true));
+      return ok ? go('/admin/orders?ok=order') : send(404, AP.ordersPage(store.data, auth.csrf(tok), 'यह order अब सूची में नहीं है।', true, { notifyOn }));
     }
+    if (p === '/admin/orders-delete') { const ids = new Set(String(b.ids || '').split(',').filter(Boolean)); const n = ids.size && store.update(d => { const a = d.orders.length; d.orders = d.orders.filter(o => !ids.has(o.id)); return a - d.orders.length; }); return go('/admin/orders?ok=' + (n ? 'odel' : 'onone')); }
     if (p === '/admin/run') { check(); return go('/admin?ok=run'); }
     if (p === '/admin/reject') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j) { j.status = 'rejected'; j.gone = Date.now(); } prune(d); }); return go('/admin?ok=reject'); }
     if (p === '/admin/restore') { store.update(d => { const j = d.jobs.find(x => x.id === b.id && x.status === 'rejected'); if (j) j.status = 'pending'; }); return go('/admin?ok=restore'); }

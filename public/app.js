@@ -32,6 +32,8 @@
     });
   }
   // Order का button दो बार न दबे
-  document.querySelectorAll('.oform').forEach(function (f) { f.addEventListener('submit', function () { var b = f.querySelector('button'); setTimeout(function () { b.disabled = true; }, 0); }); });
+  document.querySelectorAll('.oform').forEach(function (f) { f.addEventListener('submit', function () { var b = f.querySelector('button'); setTimeout(function () { b.disabled = true; }, 0); setTimeout(function () { b.disabled = false; }, 8000); }); });
+  var al = $('allsel');
+  if (al) { al.hidden = false; al.addEventListener('click', function () { var c = [].slice.call(document.querySelectorAll('.pickrow input')), on = c.some(function (x) { return !x.checked; }); c.forEach(function (x) { x.checked = on; }); }); }
   window.addEventListener('pageshow', function () { document.querySelectorAll('.oform button').forEach(function (b) { b.disabled = false; }); });
 })();
