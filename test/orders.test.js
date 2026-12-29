@@ -57,13 +57,15 @@ t('SEO: हर page पर अलग title, description, एक h1, canonical, �
 });
 
 t('आधार, PAN और OTP save नहीं होते; आम बात वैसी ही रहती है', async () => {
-  const s = await boot(); await s.post('/order', { ...good, name: 'राम 234567890123', msg: 'आधार 2345 6789 0123, २३४५-६७८९-०१२३ PAN ABCDE1234F pan: abcde 1234 f OTP है 482913 ओटीपी 1234' }); const x = JSON.stringify(s.store.data.orders[0]); for (const b of ['6789', '६७८९', '1234F', 'abcde', '482913', '1234"']) A.ok(!x.includes(b), b + ' ' + x);
-  for (const m of ['खसरा number 123/4, गाँव मैनपुर', 'Pin code 493888', 'जन्म 12/05/1998, call 9876543210', 'भर्ती: GROUP-3 2026 (G10027)', 'PAN में नाम गलत है']) A.equal(O.mask(m), m);
+  const s = await boot(); await s.post('/order', { ...good, name: 'राम 234567890123', msg: 'आधार 2345 6789 0123, २३४५-६७८९-०१२३ PAN ABCPE1234F pan: abcpe 1234 f OTP है 482913 ओटीपी 1234' }); const x = JSON.stringify(s.store.data.orders[0]); for (const b of ['6789', '६७८९', '1234F', 'abcpe', '482913', '1234"']) A.ok(!x.includes(b), b + ' ' + x);
+  for (const m of ['खसरा number 123/4, गाँव मैनपुर', 'Pin 493888', 'पिन 493888', '+91 9876543210', '91 9876543210', 'Application number 2026 12345678', '01-12-2026 - 31-12-2026', 'shopping mall 2026', 'दुकान 2026 a block', 'जन्म 12/05/1998, call 9876543210', 'भर्ती: GROUP-3 2026 (G10027)', 'PAN में नाम गलत है']) A.equal(O.mask(m), m, m);
+  for (const m of ['2345,6789,0123', '2345–6789–0123', '482913 OTP है', 'OTP 4 8 2 9 1 3', 'UPI PIN 4821', 'ABCPE-1234-F']) A.ok(O.mask(m).includes(O.CUT) && !/[1-9]{3}/.test(O.mask(m)), m);
+  A.ok((await (await s.get('/order/' + s.store.data.orders[0].id + '?k=' + s.store.data.orders[0].key)).text()).includes('सुरक्षा के लिए'));
 });
 t('फ़र्ज़ी orders की बाढ़: रद्द करने या हटाने से जगह बनती है, admin को चेतावनी मिलती है', async () => {
   const s = await boot(), c = await s.setup(), n = Date.now(); s.store.update(d => { for (let i = 0; i < 3000; i++) d.orders.push({ id: 'CKX' + i, key: 'k', service: 'gst', name: 'x', phone: '9000000000', district: 'रायपुर', msg: '', status: 'new', note: '', at: n, upd: n }); });
-  A.equal((await s.post('/order', good)).status, 503); const h = await (await s.get('/admin/orders?page=60')).text(); A.ok(h.includes('चालू orders 3000')); A.ok(h.includes('फ़र्ज़ी')); A.ok(h.includes('CKX0,')); A.ok(h.includes('खबर phone पर नहीं आती'));
-  A.equal((await s.post('/admin/orders-delete', { csrf: 'x', ids: 'CKX1' })).status, 403); const f = new URLSearchParams([['csrf', c], ['ids', 'CKX1'], ['ids', 'CKX2']]); await s.post('/admin/orders-delete', f); A.equal(s.store.data.orders.length, 2998); A.equal((await s.post('/order', good)).status, 303);
+  A.equal((await s.post('/order', good)).status, 503); const h = await (await s.get('/admin/orders?page=30')).text(); A.ok(h.includes('चालू orders 3000')); A.ok(h.includes('फ़र्ज़ी')); A.ok(h.includes('CKX0,')); A.ok(h.includes('खबर phone पर नहीं आती'));
+  A.equal((await s.post('/admin/orders-delete', { csrf: 'x', ids: 'CKX1' })).status, 403); const f = new URLSearchParams([['csrf', c], ['ids', 'CKX1'], ['ids', 'CKX2']]); const cf = await s.post('/admin/orders-delete', f); A.equal(cf.status, 200); const ch = await cf.text(); A.ok(ch.includes('CKX1,') && ch.includes('CKX2,') && !ch.includes('CKX3,')); A.equal(s.store.data.orders.length, 3000); f.set('sure', '1'); await s.post('/admin/orders-delete', f); A.equal(s.store.data.orders.length, 2998); A.equal((await s.post('/order', good)).status, 303);
   A.match((await s.post('/admin/orders-delete', { csrf: c })).headers.get('location'), /onone/); A.equal(s.store.data.orders.length, 2999); s.store.update(d => { d.orders.forEach(o => { if (o.id.startsWith('CKX')) o.status = 'cancel'; }); }); A.equal((await s.post('/order', { ...good, service: 'itr' })).status, 303);
 });
 t('स्थिति देखना: गलत number वालों से दूसरे नहीं रुकते, कोई और ग्राहक को रोक नहीं सकता; private page कहीं save नहीं होता', async () => {

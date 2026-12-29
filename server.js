@@ -124,7 +124,7 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
       const ok = Object.hasOwn(O.STATUS, b.status || '') && store.update(d => { const o = d.orders.find(x => x.id === b.id); if (!o) return false; o.status = b.status; o.note = O.line(b.note, 200); o.upd = Date.now(); O.clean(d); return true; });
       return ok ? go('/admin/orders?ok=order') : send(404, AP.ordersPage(store.data, auth.csrf(tok), 'यह order अब सूची में नहीं है।', true, { notifyOn }));
     }
-    if (p === '/admin/orders-delete') { const ids = new Set(String(b.ids || '').split(',').filter(Boolean)); const n = ids.size && store.update(d => { const a = d.orders.length; d.orders = d.orders.filter(o => !ids.has(o.id)); return a - d.orders.length; }); return go('/admin/orders?ok=' + (n ? 'odel' : 'onone')); }
+    if (p === '/admin/orders-delete') { const ids = new Set(String(b.ids || '').split(',').filter(Boolean)); const pick = store.data.orders.filter(o => ids.has(o.id)); if (pick.length && b.sure !== '1') return send(200, AP.deletePage(pick, auth.csrf(tok))); const n = pick.length && store.update(d => { const a = d.orders.length; d.orders = d.orders.filter(o => !ids.has(o.id)); return a - d.orders.length; }); return go('/admin/orders?ok=' + (n ? 'odel' : 'onone')); }
     if (p === '/admin/run') { check(); return go('/admin?ok=run'); }
     if (p === '/admin/reject') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j) { j.status = 'rejected'; j.gone = Date.now(); } prune(d); }); return go('/admin?ok=reject'); }
     if (p === '/admin/restore') { store.update(d => { const j = d.jobs.find(x => x.id === b.id && x.status === 'rejected'); if (j) j.status = 'pending'; }); return go('/admin?ok=restore'); }
