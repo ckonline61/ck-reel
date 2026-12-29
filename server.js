@@ -39,6 +39,7 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
       store.update(d => { d.aiDay = { d: day, n: used + 1 }; });
       let x; try { x = await aiAsk(j, j.try?.n || 0); } finally { busy.delete(j.id); }
       store.update(d => { const y = d.jobs.find(q => q.id === j.id); if (!y || !y.auto) return; if (!x.retry) { J.apply(y, x); delete y.try; d.aiFail = 0; d.aiOk = Date.now(); } else { d.aiFail = Date.now(); d.aiWhy = x.why; if (x.net) { const t = y.try || { n: 0 }, net = (t.net || 0) + 1, since = t.since || Date.now(), own = net >= 3 && (d.aiOk || 0) > since; y.try = { n: t.n + (own ? 1 : 0), net: own ? 0 : net, since: own ? 0 : since, at: Date.now(), why: x.why }; return; } const lim = x.limit ? (y.try?.lim || 0) + 1 : 0; y.try = { n: (y.try?.n || 0) + (x.limit && lim < 3 ? 0 : 1), lim: lim < 3 ? lim : 0, at: Date.now(), why: x.why }; } });
+      if (!x.retry && tgGap) console.log('[AI] पढ़ी:', j.id, x.type, x.ok ? 'साफ़' : 'साफ़ नहीं', x.posts.length + ' पद', x.last);
       if (x.retry) { console.error('[AI] नहीं पढ़ी:', j.id, x.why); if (x.limit || x.net) { aiPause = Date.now() + (x.net ? 6e5 : 36e5); return; } }
       pushDay(); await new Promise(k => setTimeout(k, tgGap ? 5000 : 0));
     }
