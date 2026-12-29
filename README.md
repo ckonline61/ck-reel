@@ -15,6 +15,8 @@ https://ckonlinecenter.com का code। Node.js 22, कोई बाहरी 
 
 **Order:** `/order` का फॉर्म नाम, mobile, जिला और काम server के volume (`/data/store/data.json`) में रखता है। कागज़ website पर नहीं आते, WhatsApp पर आते हैं। Orders `/admin/orders` में दिखते हैं।
 
+**Telegram पर खबर:** server की environment में `ALERT_WEBHOOK` (n8n का webhook) डालने से चालू होती है। Webhook का पता गुप्त है, इसे repo में न डालें।
+
 **तस्वीरें:** Unsplash से एक बार server पर आती हैं (`lib/photos.js`)।
 
 **Password भूल जाएँ:** server पर नया `SETUP_CODE` डालकर deploy करें, फिर `/admin/setup` खोलें।

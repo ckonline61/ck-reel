@@ -1,5 +1,5 @@
 'use strict';
-process.env.TELEGRAM_BOT_TOKEN = '';
+process.env.TELEGRAM_BOT_TOKEN = ''; process.env.ALERT_WEBHOOK = '';
 const t = require('node:test'), A = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 const { createApp } = require('../server'), O = require('../lib/orders'), { services } = require('../lib/services'), { notifyOrders } = require('../lib/notify');
 const CODE = 'setup-code-1234567890', PW = 'bahut-lamba-password', open = new Set();
@@ -74,3 +74,11 @@ t('स्थिति देखना: गलत number वालों से �
   const r = await s.get(r0.headers.get('location')); A.equal(r.headers.get('referrer-policy'), 'no-referrer');
   let x; for (let i = 0; i < 27; i++) x = await s.post('/order', { ...good, phone: '98765432' + String(10 + i) }, { 'x-forwarded-for': '8.8.8.8' }); A.equal(x.status, 429);
 });
+
+t('n8n webhook: पहुँचने का सबूत मिले तभी "पहुँचा"; n8n बंद, गलत जवाब या redirect पर दोबारा कोशिश', async () => {
+  const env = { ALERT_WEBHOOK: 'https://n.example/webhook/x' }, L = [{ id: 'CK1', name: 'PAN', district: 'रायपुर' }]; let n = 0, sent;
+  A.equal(await notifyOrders(L, env, async (u, o) => { n++; sent = JSON.parse(o.body); A.equal(u, env.ALERT_WEBHOOK); return n < 3 ? new Response('x', { status: 502 }) : new Response('{"ok":true,"result":{"message_id": 77}}'); }, 1), true); A.equal(n, 3); A.ok(sent.text.includes('CK1') && sent.text.includes('/admin/orders'));
+  for (const r of ['{"message":"Workflow was started"}', '<html>', '']) A.equal(await notifyOrders(L, env, async () => new Response(r), 1), false);
+  A.equal(await notifyOrders(L, env, async () => { throw new TypeError('down'); }, 1), false); A.equal(await notifyOrders(L, { ALERT_WEBHOOK: 'http://unsafe' }, async () => { throw new Error('नहीं बुलाना था'); }, 1), false);
+});
+t('खबर न पहुँचे तो admin में दिखता है और order "नया" ही रहता है', async () => { const s = await boot({ notifyOn: true, orderNotifyFn: async () => false }), c = await s.setup(); await s.post('/order', good); await new Promise(r => setTimeout(r, 40)); A.ok((await (await s.get('/admin/orders')).text()).includes('Telegram पर खबर नहीं पहुँच रही')); A.ok(!s.store.data.orders[0].told && c); });

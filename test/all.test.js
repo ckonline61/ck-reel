@@ -1,5 +1,5 @@
 'use strict';
-process.env.TELEGRAM_BOT_TOKEN = '';
+process.env.TELEGRAM_BOT_TOKEN = ''; process.env.ALERT_WEBHOOK = '';
 const t = require('node:test'), A = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 const { createApp, due } = require('../server'), F = require('../lib/fetcher'), { istToday } = require('../lib/util'), { notify } = require('../lib/notify');
 const CODE = 'setup-code-1234567890', PW = 'bahut-lamba-password';
@@ -54,7 +54,7 @@ t('disk लिखना fail: भर्ती "देखी हुई" नही
 t('Telegram fail: खबर अगली जाँच में दोबारा जाती है, पहुँचने पर दोहराई नहीं जाती', async () => {
   reset(); let ok = false; const got = []; const s = await boot({ notifyFn: async (r, w) => { got.push(w.length); return ok; } });
   await s.check(); ok = true; await s.check(); await s.check(); A.ok(got[0] > 0); A.equal(got[1], got[0]); A.equal(got.length, 2); s.stop();
-  A.equal(await notify([], [], 0, { TELEGRAM_BOT_TOKEN: 'x', TELEGRAM_CHAT_ID: '1' }, async () => new Response('', { status: 500 })), false);
+  A.equal(await notify([], [], 0, { TELEGRAM_BOT_TOKEN: 'x', TELEGRAM_CHAT_ID: '1' }, async () => new Response('', { status: 500 }), 1), false);
 });
 t('restart के बाद data बचा रहता है; खराब file पर पिछली copy चलती है', async () => {
   reset(); const a = await boot(); await a.check(); const n = a.store.data.jobs.length; a.stop(); fs.writeFileSync(path.join(a.dir, 'data.json'), '{आधा'); const b = await boot({ dir: a.dir }); A.equal(b.store.data.jobs.length, n); b.stop();
