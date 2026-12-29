@@ -1,6 +1,6 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { Store } = require('./lib/store'), { Auth } = require('./lib/auth'), F = require('./lib/fetcher'), P = require('./lib/pages'), AP = require('./lib/admin-pages'), O = require('./lib/orders'), { Photos } = require('./lib/photos');
+const { Store } = require('./lib/store'), { Auth } = require('./lib/auth'), F = require('./lib/fetcher'), P = require('./lib/pages'), AP = require('./lib/admin-pages'), O = require('./lib/orders'), U = require('./lib/subs'), SP = require('./lib/student-pages'), { Photos } = require('./lib/photos');
 const { bySlug } = require('./lib/services'), S = require('./lib/site'), { validDate, istToday } = require('./lib/util'), { notify, notifyOrders, configured } = require('./lib/notify');
 
 const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.webp': 'image/webp', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' };
@@ -11,8 +11,8 @@ const HEAD = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'strict-transport-security': 'max-age=15552000', 'permissions-policy': 'camera=(), microphone=(), geolocation=()',
 };
 
-function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn = notify, notifyOn = configured(), orderNotifyFn = notifyOrders, photoFetch }) {
-  const store = new Store(dataDir), auth = new Auth(store, setupCode); let running = null, telling = null; const photos = new Photos(dataDir, photoFetch); P.usePhotos(photos);
+function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn = notify, notifyOn = configured(), orderNotifyFn = notifyOrders, photoFetch, tgHook = U.hook(), tgSend = U.sendTg, tgGap = 60 }) {
+  const store = new Store(dataDir), auth = new Auth(store, setupCode); let running = null, telling = null, pushing = null; const tgPath = tgHook ? '/tg/' + U.secret(tgHook) : ''; const photos = new Photos(dataDir, photoFetch); P.usePhotos(photos);
   // एक IP से बहुत सारी कोशिशें रोकना। Mobile network पर कई लोग एक IP से आते हैं, इसलिए सीमा खुली रखी है।
   const hits = new Map();
   function over(k, max, ms) { const now = Date.now(); if (hits.size > 5000) for (const [a, v] of hits) if (now > v.end) hits.delete(a); let v = hits.get(k); if (!v || now > v.end) hits.set(k, v = { n: 0, end: now + ms }); return ++v.n > max; }
@@ -21,6 +21,8 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     const list = store.data.orders.filter(o => !o.told && o.status === 'new'); if (!notifyOn || !list.length || telling) return telling;
     return telling = orderNotifyFn(list.map(o => ({ id: o.id, name: O.nameOf(o), district: o.district, customer: o.name, phone: o.phone, msg: o.msg }))).then(ok => { store.update(d => { if (ok) { const s = new Set(list.map(o => o.id)); d.orders.forEach(o => { if (s.has(o.id)) o.told = 1; }); d.notifyFail = 0; } else d.notifyFail = Date.now(); }); }).catch(e => console.error('[order] खबर नहीं गई:', e.message)).finally(() => { telling = null; });
   }
+  // मंज़ूर की हुई भर्ती की खबर छात्रों को; एक समय पर एक ही भेजना चलता है
+  const pushAll = () => { if (!tgHook || !store.data.subs.length) return pushing; return pushing ||= U.push(store, tgSend, tgGap).catch(e => console.error('[छात्र खबर] रुकी:', e.message)).finally(() => { pushing = null; }); };
   const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim().replace(/^((?:[\da-f]*:){4}).*$/i, '$1'); // Traefik असली IP आखिर में जोड़ता है; IPv6 में पूरा /64 एक
   const foreign = req => { const o = req.headers.origin; if (!o || o === 'null') return false; try { return new URL(o).host !== req.headers.host; } catch { return true; } };
   function check() {
@@ -37,8 +39,8 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     }).catch(e => console.error('[bharti] जाँच रुकी:', e.message)).finally(() => { running = null; });
   }
   // एक ही नाम के कई checkbox (ids) comma से जुड़ जाते हैं
-  const form = s => { const u = new URLSearchParams(s), o = Object.fromEntries(u); if (u.has('ids')) o.ids = u.getAll('ids').join(','); return o; };
-  const body = req => new Promise((ok, no) => { let n = 0; const c = []; req.on('data', b => { n += b.length; if (n > 65536) { no(Object.assign(new Error('big'), { code: 413 })); req.destroy(); } else c.push(b); }); req.on('end', () => ok(form(Buffer.concat(c).toString('utf8')))); req.on('error', no); });
+  const form = s => { const u = new URLSearchParams(s), o = Object.fromEntries(u); for (const k of ['ids', 'x']) if (u.has(k)) o[k] = u.getAll(k).join(','); return o; };
+  const body = (req, read = form) => new Promise((ok, no) => { let n = 0; const c = []; req.on('data', b => { n += b.length; if (n > 65536) { no(Object.assign(new Error('big'), { code: 413 })); req.destroy(); } else c.push(b); }); req.on('end', () => { try { ok(read(Buffer.concat(c).toString('utf8'))); } catch { no(Object.assign(new Error('bad'), { code: 400 })); } }); req.on('error', no); });
 
   async function handle(req, res) {
     const u = new URL(req.url, 'http://x'), p = u.pathname.replace(/(.)\/+$/, '$1');
@@ -59,15 +61,38 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
       if (p.startsWith('/photo/')) { const b = photos.get(p.slice(7)); return b ? send(200, b, { 'content-type': 'image/webp', 'cache-control': 'public, max-age=2592000' }) : send(404, '', { 'cache-control': 'no-store' }); }
       if (p === '/llms.txt') return send(200, P.llms(), { 'content-type': 'text/plain; charset=utf-8' });
       if (p === '/bharti') return send(200, P.jobsPage(store.data.jobs));
+      if (p === '/resume') return send(200, SP.resumePage());
+      if (p === '/khabar') return send(200, SP.khabarPage({}, '', !!tgHook));
+      if (p.startsWith('/khabar/')) { const s = U.byKey(store, p.slice(8), u.searchParams.get('k')); return s ? send(200, SP.subView(s), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }) : go('/khabar'); }
       if (p === '/sampark') return send(200, P.contactPage());
       if (p === '/privacy') return send(200, P.privacyPage());
       if (p === '/sitemap.xml') return send(200, P.sitemap(), { 'content-type': 'application/xml; charset=utf-8' });
-      if (p === '/robots.txt') return send(200, `User-agent: *\nDisallow: /admin\nDisallow: /order/\nSitemap: ${S.origin}/sitemap.xml\n`, { 'content-type': 'text/plain; charset=utf-8' });
+      if (p === '/robots.txt') return send(200, `User-agent: *\nDisallow: /admin\nDisallow: /order/\nDisallow: /khabar/\nSitemap: ${S.origin}/sitemap.xml\n`, { 'content-type': 'text/plain; charset=utf-8' });
       if (p === '/healthz') return send(200, 'ok', { 'content-type': 'text/plain', 'cache-control': 'no-store' });
     }
+    // Telegram bot का message, n8n के रास्ते। पता गुप्त है और सिर्फ़ n8n को पता है।
+    if (isPost && tgPath && p === tgPath) {
+      const b = await body(req, JSON.parse), before = store.data.subs, text = U.reply(store, b?.chat, String(b?.text ?? '').slice(0, 500));
+      if (store.data.subs !== before) setTimeout(pushAll, 3000).unref(); // पहले "चालू हो गई" पहुँचे, फिर भर्तियाँ
+      return send(200, JSON.stringify({ text }), { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    }
+    if (isPost && (p === '/khabar' || p === '/khabar-hatao')) return student(req, p, send, go);
     if (isPost && (p === '/order' || p === '/order-status')) return customer(req, p, send, go);
     if (p === '/admin' || p.startsWith('/admin/')) return admin(req, res, u, p, isPost, send, go);
     return send(404, P.errorPage('यह page नहीं मिला', 'हो सकता है पता गलत लिखा हो या page हटा दिया गया हो।'));
+  }
+
+  async function student(req, p, send, go) {
+    const no = { 'cache-control': 'no-store' }, ip = ipOf(req);
+    if (foreign(req)) return send(403, P.errorPage('यह काम नहीं हो सका', 'Page दोबारा खोलकर कोशिश करें।'), no);
+    const b = await body(req);
+    if (p === '/khabar-hatao') { const s = U.byKey(store, String(b.id || ''), b.k); if (s) store.update(d => { d.subs = d.subs.filter(x => x.id !== s.id && (x.chat || x.phone !== s.phone)); }, true); return send(200, SP.goneView(), no); }
+    if (!tgHook) return send(503, SP.khabarPage({}, '', false), no);
+    const { v, err } = U.read(b);
+    if (err) return send(400, SP.khabarPage({ ...v, rawPhone: String(b.phone || '').slice(0, 20) }, err), no);
+    if (b.website || over('k' + ip, 30, 36e5) || over('kp' + v.phone, 6, 36e5)) return send(429, SP.failView(), no);
+    let s; try { s = U.create(store, v); } catch (e) { console.error('[khabar] save नहीं हुआ:', e.message); return send(503, SP.failView(), no); }
+    return go(`/khabar/${s.id}?k=${s.key}`);
   }
 
   async function customer(req, p, send, go) {
@@ -93,10 +118,12 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
     const tok = /(?:^|;\s*)ck=([^;]+)/.exec(req.headers.cookie || '')?.[1], inside = auth.valid(tok);
     const cookie = (v, age) => ({ 'set-cookie': `ck=${v}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}` });
     const show = (m, bad, code = 200, draft = null) => send(code, AP.adminPage(store.data, auth.csrf(tok), m, bad, !!running, F.SOURCES, notifyOn, draft));
-    const OK = { add: 'भर्ती website पर आ गई।', approve: 'भर्ती website पर दिख रही है।', reject: 'हटा दी गई। गलती से हटी हो तो नीचे "हटाई हुई" से वापस लाएँ।', restore: 'वापस मंज़ूरी वाली सूची में आ गई।', run: 'जाँच शुरू हो गई।', order: 'Order save हो गया।', odel: 'चुने हुए order हमेशा के लिए हटा दिए गए।', onone: 'कोई order चुना नहीं गया था, कुछ नहीं हटा।' };
+    const OK = { achg: 'बदलाव save हो गया। ध्यान दें: इस भर्ती की पुरानी जानकारी छात्रों को Telegram पर जा चुकी है। तारीख या link बदला हो तो नीचे "खबर की शर्त बदलें" से दोबारा भेजें।', add: 'भर्ती website पर आ गई।', approve: 'भर्ती website पर दिख रही है।', reject: 'हटा दी गई। गलती से हटी हो तो नीचे "हटाई हुई" से वापस लाएँ।', restore: 'वापस मंज़ूरी वाली सूची में आ गई।', run: 'जाँच शुरू हो गई।', order: 'Order save हो गया।', odel: 'चुने हुए order हमेशा के लिए हटा दिए गए।', onone: 'कोई order चुना नहीं गया था, कुछ नहीं हटा।', alert: 'खबर भेजना शुरू हो गया। कितनों को पहुँची, यह नीचे भर्ती के साथ दिखेगा।', astop: 'इस भर्ती की खबर रोक दी गई। जिन्हें जा चुकी है, उनसे वापस नहीं होगी।', sdel: 'छात्र की जानकारी हटा दी गई।' };
     if (!isPost) {
       if (p === '/admin/setup') return auth.setupOpen() ? send(200, AP.setupPage(u.searchParams.get('code') || '')) : go('/admin');
       if (p === '/admin/orders' && inside) return send(200, AP.ordersPage(store.data, auth.csrf(tok), OK[u.searchParams.get('ok')], false, { q: (u.searchParams.get('q') || '').slice(0, 80), show: u.searchParams.get('show') || '', page: Math.max(1, parseInt(u.searchParams.get('page'), 10) || 1), notifyOn }));
+      if (p === '/admin/chhatra' && inside) return send(200, AP.studentsPage(store.data, auth.csrf(tok), OK[u.searchParams.get('ok')], (u.searchParams.get('q') || '').slice(0, 60), !!tgHook));
+      if (p === '/admin/alert' && inside) { const j = P.live(store.data.jobs).find(x => x.id === u.searchParams.get('id')); return j ? send(200, AP.alertPage(store.data, j, auth.csrf(tok))) : go('/admin'); }
       if (p !== '/admin' && p !== '/admin/orders') return go('/admin');
       if (inside) return show(OK[u.searchParams.get('ok')]);
       return send(200, AP.loginPage(auth.hasPassword() ? '' : 'अभी password नहीं बना है। Setup वाला link खोलें।'));
@@ -124,21 +151,32 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
       const ok = Object.hasOwn(O.STATUS, b.status || '') && store.update(d => { const o = d.orders.find(x => x.id === b.id); if (!o) return false; o.status = b.status; o.note = O.line(b.note, 200); o.upd = Date.now(); O.clean(d); return true; });
       return ok ? go('/admin/orders?ok=order') : send(404, AP.ordersPage(store.data, auth.csrf(tok), 'यह order अब सूची में नहीं है।', true, { notifyOn }));
     }
-    if (p === '/admin/orders-delete') { const ids = new Set(String(b.ids || '').split(',').filter(Boolean)); const pick = store.data.orders.filter(o => ids.has(o.id)); if (pick.length && b.sure !== '1') return send(200, AP.deletePage(pick, auth.csrf(tok))); const n = pick.length && store.update(d => { const a = d.orders.length; d.orders = d.orders.filter(o => !ids.has(o.id)); return a - d.orders.length; }); return go('/admin/orders?ok=' + (n ? 'odel' : 'onone')); }
+    if (p === '/admin/orders-delete') { const ids = new Set(String(b.ids || '').split(',').filter(Boolean)); const pick = store.data.orders.filter(o => ids.has(o.id)); if (pick.length && b.sure !== '1') return send(200, AP.deletePage(pick, auth.csrf(tok))); const n = pick.length && store.update(d => { const a = d.orders.length; d.orders = d.orders.filter(o => !ids.has(o.id)); return a - d.orders.length; }, true); return go('/admin/orders?ok=' + (n ? 'odel' : 'onone')); }
+    if (p === '/admin/student-delete') { store.update(d => { d.subs = d.subs.filter(s => s.id !== b.id); }, true); return go('/admin/chhatra?ok=sdel'); }
+    if (p === '/admin/alert-stop') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j?.alert) j.alert.on = false; }); return go('/admin?ok=astop'); }
+    if (p === '/admin/alert') {
+      const j = P.live(store.data.jobs).find(x => x.id === b.id); if (!j) return show('यह भर्ती अब website पर चालू नहीं है।', true, 404);
+      const { a, err } = U.readAlert(b);
+      const stale = b.sure === '1' && String(j.alert?.at || 0) !== b.v;
+      if (stale) return go('/admin?ok=alert'); // button दो बार दबा: पहली बार वाला ही चलता है
+      if (err || !tgHook || b.sure !== '1') return send(err ? 400 : 200, AP.alertPage(store.data, j, auth.csrf(tok), a, err || (tgHook ? '' : 'Telegram bot अभी जुड़ा नहीं है।'), b.again === '1'));
+      store.update(d => { const x = d.jobs.find(q => q.id === j.id); const again = b.again === '1' && (x.alert?.sent || x.alert?.unsure); x.alert = { ...a, on: true, at: Date.now(), sent: again ? 0 : x.alert?.sent || 0, fix: !!again || !!x.alert?.fix, rev: (x.alert?.rev || 0) + (again ? 1 : 0) }; if (again) d.subs.forEach(s => { delete s.got[j.id]; if (s.un) delete s.un[j.id]; }); }); pushAll(); return go('/admin?ok=alert');
+    }
     if (p === '/admin/run') { check(); return go('/admin?ok=run'); }
-    if (p === '/admin/reject') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j) { j.status = 'rejected'; j.gone = Date.now(); } prune(d); }); return go('/admin?ok=reject'); }
+    if (p === '/admin/reject') { store.update(d => { const j = d.jobs.find(x => x.id === b.id); if (j) { j.status = 'rejected'; j.gone = Date.now(); if (j.alert) j.alert.on = false; } prune(d); }); return go('/admin?ok=reject'); }
     if (p === '/admin/restore') { store.update(d => { const j = d.jobs.find(x => x.id === b.id && x.status === 'rejected'); if (j) j.status = 'pending'; }); return go('/admin?ok=restore'); }
     if (p === '/admin/clear-others') { const s = new Set(String(b.ids).split(',')); store.update(d => { d.jobs.forEach(j => { if (s.has(j.id) && j.status === 'pending' && j.kind === 'other') { j.status = 'rejected'; j.gone = Date.now(); } }); prune(d); }); return go('/admin?ok=reject'); }
     if (p === '/admin/approve' || p === '/admin/add') {
       const v = { title: String(b.title || '').replace(/\s+/g, ' ').trim().slice(0, 300).toWellFormed(), sourceName: String(b.sourceName || '').trim().slice(0, 80).toWellFormed(), last: String(b.last || ''), note: String(b.note || '').trim().slice(0, 200).toWellFormed(), url: '' };
       try { const x = new URL(String(b.url).trim()); if (/^https?:$/.test(x.protocol)) v.url = x.href; } catch {}
-      const err = !v.title || !v.sourceName ? 'भर्ती का नाम और विभाग लिखें।' : !validDate(v.last) ? 'आखिरी तारीख चुनें।' : v.last < istToday() ? 'यह आखिरी तारीख निकल चुकी है।' : !v.url ? 'Official link पूरा लिखें, https:// के साथ।' : '';
+      const err = !v.title || !v.sourceName ? 'भर्ती का नाम और विभाग लिखें।' : !validDate(v.last) ? 'आखिरी तारीख चुनें।' : v.last < istToday() ? 'यह आखिरी तारीख निकल चुकी है।' : !v.url || v.url.length > 1000 ? 'Official link पूरा और सही लिखें, https:// के साथ।' : '';
       if (err) return show(err + ' भर्ती अभी save नहीं हुई।', true, 400, { action: p, id: String(b.id || ''), ...v, url: String(b.url || '').slice(0, 1000) });
+      const was = store.data.jobs.find(x => x.id === b.id), oldAlert = was?.alert || store.data.jobs.find(x => x.id === was?.prev)?.alert, moved = !!oldAlert?.sent && (!!was.prev || ['title', 'url', 'last', 'note'].some(k => was[k] !== v[k]));
       const done = store.update(d => {
         if (p === '/admin/add') { if (!d.jobs.some(j => j.status === 'approved' && j.title === v.title && j.last === v.last)) d.jobs.push({ id: crypto.randomBytes(8).toString('hex'), source: 'manual', status: 'approved', kind: 'new', found: istToday(), ...v }); return true; }
-        const j = d.jobs.find(x => x.id === b.id && x.status !== 'rejected'); if (!j) return false; Object.assign(j, v, { status: 'approved' }); if (j.prev) { d.jobs = d.jobs.filter(x => x.id !== j.prev); j.prev = ''; } return true;
+        const j = d.jobs.find(x => x.id === b.id && x.status !== 'rejected'); if (!j) return false; Object.assign(j, v, { status: 'approved' }); if (j.prev && !j.alert && oldAlert) j.alert = { ...oldAlert, on: false, sent: 0, fix: true }; if (j.prev) { d.jobs = d.jobs.filter(x => x.id !== j.prev); j.prev = ''; } return true;
       });
-      return done ? go('/admin?ok=' + p.slice(7)) : show('यह भर्ती अब सूची में नहीं है।', true, 404);
+      return done ? go('/admin?ok=' + (moved ? 'achg' : p.slice(7))) : show('यह भर्ती अब सूची में नहीं है।', true, 404);
     }
     return go('/admin');
   }
@@ -148,11 +186,11 @@ function createApp({ dataDir, setupCode, secure = true, fetchOpts = {}, notifyFn
   const server = http.createServer((req, res) => handle(req, res).catch(e => {
     console.error('[web]', req.method, req.url.split('?')[0], e.message);
     if (res.headersSent) return res.end();
-    res.writeHead(e.code === 413 ? 413 : 500, { ...HEAD, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.writeHead([400, 413].includes(e.code) ? e.code : 500, { ...HEAD, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(P.errorPage('अभी यह काम नहीं हो सका', 'थोड़ी देर बाद फिर कोशिश करें। जरूरी काम हो तो call करें: ' + S.phoneShow));
   }));
   server.requestTimeout = 30000;
-  return { server, store, auth, check, tell, photos };
+  return { server, store, auth, check, tell, photos, pushAll, tgPath };
 }
 
 // अगली सुबह 7:30 IST. Server बंद रहा और run छूट गया, तो चालू होते ही जाँच होगी।
@@ -162,7 +200,7 @@ if (require.main === module) {
   const app = createApp({ dataDir: process.env.DATA_DIR || './data', setupCode: process.env.SETUP_CODE });
   app.server.listen(process.env.PORT || 8080, () => console.log('CK website चालू है, port', process.env.PORT || 8080));
   // जो source fail हुआ, उसके लिए 3 घंटे बाद फिर कोशिश
-  const tick = () => { app.tell(); if (app.store.data.orders.length) { const n = app.store.data.orders.length, c = structuredClone(app.store.data); O.clean(c); if (c.orders.length < n) app.store.update(O.clean); } const d = app.store.data, bad = Object.values(d.sources).some(s => !s.ok); if (due(d.lastRun) || (bad && Date.now() - d.lastRun > 3 * 36e5)) app.check(); };
+  const tick = () => { app.tell(); app.pushAll(); { const c = structuredClone(app.store.data); U.clean(c); if (c.subs.length < app.store.data.subs.length) app.store.update(U.clean); } if (app.store.data.orders.length) { const n = app.store.data.orders.length, c = structuredClone(app.store.data); O.clean(c); if (c.orders.length < n) app.store.update(O.clean); } const d = app.store.data, bad = Object.values(d.sources).some(s => !s.ok); if (due(d.lastRun) || (bad && Date.now() - d.lastRun > 3 * 36e5)) app.check(); };
   app.photos.sync(); setInterval(() => app.photos.sync(), 36e5);
   setTimeout(tick, 5000); setInterval(tick, 5 * 60000);
   for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { app.server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });

@@ -10,6 +10,7 @@ services:
       - REF=${REF}
       - SETUP_CODE=${SETUP_CODE}
       - ALERT_WEBHOOK=${ALERT_WEBHOOK:-}
+      - BHARTI_WEBHOOK=${BHARTI_WEBHOOK:-}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
       - DATA_DIR=/data/store
