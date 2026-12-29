@@ -122,3 +122,5 @@ footer b{color:var(--navy)}footer li{padding:.2rem 0}.tabs{display:flex;gap:1.6r
 @media(max-width:480px){.two{grid-template-columns:1fr}.start>div{flex-direction:column}.job{gap:.8rem}.util span:first-child{font-size:.95rem}.phead .acts .btn,.ctab .btn{width:100%}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 @media(max-width:385px){.main{gap:0 .55rem;font-size:.93rem}.util .wrap{gap:.6rem}.util a{white-space:nowrap}.util span:first-child{font-size:.88rem}}
+.loan{background:var(--mist);border-block:1px solid var(--line)}.papers{background:#fff;border:1px solid var(--line);border-top:4px solid var(--navy);align-self:start}.papers li+li{border-top:1px solid var(--line)}.papers a{display:grid;grid-template-columns:minmax(9rem,.8fr) 1.4fr;gap:.2rem 1.5rem;align-items:baseline;padding:.95rem 1.3rem .85rem;text-decoration:none;color:var(--ink)}.papers a:hover{background:var(--mist)}.papers b{color:var(--navy);font-size:1.15rem;font-weight:650}.papers a:hover b{text-decoration:underline;text-underline-offset:.22em}.papers span{color:var(--soft)}
+@media(max-width:560px){.papers a{grid-template-columns:1fr}}

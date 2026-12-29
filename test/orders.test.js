@@ -89,3 +89,18 @@ t('Telegram message: call और WhatsApp का number, खाली बात 
   const big = orderText(Array(300).fill({ ...o, customer: '😀'.repeat(80), msg: 'क'.repeat(500) })); A.ok(big.length < 3500, String(big.length)); A.ok(big.includes('और 292') && big.endsWith('/admin/orders') && big.isWellFormed());
   let got; const s = await boot({ notifyOn: true, orderNotifyFn: async l => { got = orderText(l); return true; } }); await s.post('/order', { ...good, msg: 'आधार 2345 6789 0123' }); A.ok(got.includes('राम साहू') && !got.includes('6789'));
 });
+
+t('loan सेवाएँ: home, sitemap, order और बिना official link वाला page ठीक', () => {
+  const P = require('../lib/pages'), { bySlug } = require('../lib/services'), h = P.home([]);
+  for (const k of ['project-report', 'cma-data', 'balance-sheet']) {
+    A.ok(h.includes(`/sewayen/${k}`) && P.sitemap().includes(`/sewayen/${k}<`) && P.orderPage({ service: k }).includes(`value="${k}" selected`), k);
+    const pg = P.servicePage(bySlug[k]); A.ok(!/undefined|\[object/.test(pg), k); A.match(pg, /CA /); A.ok(!/loan पक्का मिलेगा|100%/.test(pg));
+  }
+  A.match(P.jobsPage([]), /CG Vacancy \d{4}.*CGSSB/);
+});
+
+t('loan के साल और रकम बचते हैं, आधार फिर भी हटता है', () => {
+  for (const x of ['2022, 2023, 2024 की balance sheet', 'ITR 2023/2024/2025', '5000, 6000, 7000', '2000 3000 5000', 'loan 2500000', '25,00,000', '10 लाख']) A.equal(O.mask(x), x);
+  for (const x of ['2345 6789 0123', '234567890123', '2022-2023-4567', '२३४५ ६७८९ ०१२३', '500060007000']) A.equal(O.mask(x), O.CUT, x);
+  A.equal(O.statusOf({ service: 'cma-data' }, 'work'), 'रिपोर्ट बन रही है'); A.equal(O.statusOf({ service: 'pan-card' }, 'work'), O.STATUS.work);
+});
