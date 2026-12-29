@@ -161,3 +161,5 @@ t('Gemini व्यस्त हो तो दूसरा model; Google PDF न
   A.ok((await run(n => n === 1 ? '{"error":{"message":"400 - Cannot fetch content from the provided URL"}}' : n ? c : '%PDF-1.4 x')).ok); A.deepEqual(log, ['gemini-3.8-flash', 'gemini-3.8-flash+pdf']); log.length = 0;
   A.match((await run(n => n ? '{"error":{"message":"400 - Cannot fetch content"}}' : '<html>')).why, /PDF नहीं/); log.length = 0; A.ok((await run(() => '{"error":{"message":"503 - high demand"}}')).retry); A.equal(log.length, 2);
 });
+
+t('Gemini पर भीड़: कोशिश गिनी नहीं जाती, थोड़ी देर बाद फिर', async () => { let n = 0; const s = await aiBoot(async () => { n++; return { retry: true, busy: true, why: '503' }; }); await s.check(); await s.readAll(); await s.readAll(); A.equal(n, 1); A.equal(s.store.data.jobs.find(j => j.try).try.n, 0); });
